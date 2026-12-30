@@ -12,13 +12,15 @@ static int hd_requested;
 #ifdef __ANDROID__
 static SDL_FingerID hd_finger;
 static int hd_finger_down;
-#endif
+
 static SDL_FRect hd_rect(void)
 {
     float s = (float)(W < H ? W : H), m = s * 0.05f;
     SDL_FRect r = { W - m - s * 0.16f, m * 0.6f, s * 0.16f, s * 0.081f };
     return r;
 }
+#endif
+
 int ga_pad_take_hd_toggle(void)
 {
     int requested = hd_requested;
@@ -35,11 +37,13 @@ void ga_pad_init(void)
                 if (!ctl[k]) { ctl[k] = SDL_GameControllerOpen(i); break; }
 }
 
+#ifdef __ANDROID__
 static int tem_controle(void)
 {
     for (int k = 0; k < 4; k++) if (ctl[k]) return 1;
     return 0;
 }
+#endif
 
 void ga_pad_event(const SDL_Event *e)
 {

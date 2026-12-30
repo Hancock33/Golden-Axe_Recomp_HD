@@ -19,8 +19,9 @@ static void img_free(Img *i) { free(i->px); i->px = NULL; i->w = i->h = 0; }
 static int img_load(Img *i, const char *dir, const char *nome)
 {
     char p[1024];
-    snprintf(p, sizeof p, "%s/%s", dir, nome);
-    i->px = NULL;
+    int n = snprintf(p, sizeof p, "%s/%s", dir, nome);
+    i->px = NULL; i->w = i->h = 0;
+    if (n < 0 || (size_t)n >= sizeof p) return 0;
     if (!ga_png_read_rgba(p, &i->px, &i->w, &i->h)) { i->px = NULL; return 0; }
     return 1;
 }
@@ -303,18 +304,18 @@ static void texto_wrap(uint32_t *fb, const Fonte *f, int x, int y, int maxw, con
     while (*s) {
         const char *e = s;
         char word[128], test[400];
-        int wl;
+        int wl, len;
         while (*e && *e != ' ') e++;
         wl = (int)(e - s);
         if (wl > 126) wl = 126;
         memcpy(word, s, (size_t)wl);
         word[wl] = 0;
-        snprintf(test, sizeof test, "%s%s%s", line, n ? " " : "", word);
-        if (n && texto_w(f, test) > maxw) {
+        len = snprintf(test, sizeof test, "%s%s%s", line, n ? " " : "", word);
+        if (n && (len >= (int)sizeof line || texto_w(f, test) > maxw)) {
             texto(fb, f, x, y, line, cor, 1);
             y += 28;
             snprintf(line, sizeof line, "%s", word);
-        } else snprintf(line, sizeof line, "%s", test);
+        } else memcpy(line, test, (size_t)len + 1);
         n = 1;
         s = *e ? e + 1 : e;
     }

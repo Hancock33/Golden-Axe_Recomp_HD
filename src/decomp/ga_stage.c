@@ -743,7 +743,6 @@ static void ga_banner_fill_rows(GaMachine *m, u32 d7, u16 value, int d6, int d5)
  * characters from $2EA06, with VBlank waits and jump by button) and closes with the
  * bottom box on plane A. d0 = input from table $55C0 (0 = Stage 1). */
 void ga_stage_banner(GaMachine *m, u16 d0) {
-    static u8 nbuf[0x8000];
     u32 a0 = 0x55C0u + d0;
     u16 d1 = ga_read16(m, a0);
     u16 d2 = ga_read16(m, a0 + 2);
@@ -2210,7 +2209,6 @@ void ga_mode_map(GaMachine *m) {
         ga_write16(m, 0xFFC110, 0x2580);         /* $5674 */
         ga_stage_nemesis_to_vdp(m, 0x7F852);     /* $5680 */
         {                                        /* $5686: RLE -> VRAM */
-            static u8 nbuf[0x8000];
             u32 pos = 0x14338;
             ga_plane_words_decode(m, &pos, 0x0100, &m->ram[0x2000], 0x1000);   /* a1 = $FF2000 as in ROM */
             ga_row_copy_words(m, 0x61840003u, &m->ram[0x2000], 0x0C, 0x15);   /* dbra: $0B/$14 + 1 */

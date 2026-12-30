@@ -12,6 +12,8 @@ on:
 permissions:
   contents: read
 
+# CMAKE_REQUIRE_FIND_PACKAGE_OpenMP below: without OpenMP the renderer silently falls back
+# to one thread, so a package must never be built that way.
 env:
   SDL2_VERSION: 2.32.0
 
@@ -29,7 +31,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev
       - name: Build
         run: |
-          cmake -S . -B build
+          cmake -S . -B build -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMP=ON
           cmake --build build --parallel
       - name: Assemble package
         run: |
@@ -74,6 +76,7 @@ jobs:
           msystem: MINGW64
           install: >-
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-libgomp
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
             curl
@@ -86,7 +89,7 @@ jobs:
           tar -xzf sdl2.tar.gz
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMP=ON \
             -DSDL2_DIR="$PWD/SDL2-$SDL2_VERSION/x86_64-w64-mingw32/lib/cmake/SDL2"
           cmake --build build
       - name: Assemble package

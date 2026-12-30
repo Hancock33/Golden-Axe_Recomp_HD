@@ -989,14 +989,14 @@ static int state_save(IntroHost *h, int slot)
 static int state_load(IntroHost *h, int slot)
 {
     char path[128]; SaveHeader hd; GaMachine copy; FILE *f;
-    const u8 *rom; u32 rom_size; void (*hook)(GaMachine *, void *); void *user; int wide;
+    const u8 *rom; u32 rom_size; void (*hook)(GaMachine *, void *); void *user; int wide, preview_ok;
     if (!h->mach) return 0;
     state_filename(path, sizeof path, slot); f = fopen(path, "rb");
     if (!f) return 0;
     if (fread(&hd, sizeof hd, 1, f) != 1 || memcmp(hd.magic, "GAXSAVE", 7) ||
         hd.version != 1 || hd.machine_size != sizeof(GaMachine) ||
         fread(&copy, sizeof copy, 1, f) != 1) { fclose(f); return 0; }
-    fread(h->state_preview, sizeof h->state_preview, 1, f); fclose(f);
+    preview_ok = fread(h->state_preview, sizeof h->state_preview, 1, f) == 1; fclose(f);
     rom = h->mach->rom; rom_size = h->mach->rom_size;
     hook = h->mach->vblank_hook; user = h->mach->vblank_user; wide = h->mach->wide_extra;
     *h->mach = copy;
@@ -1004,7 +1004,7 @@ static int state_load(IntroHost *h, int slot)
     h->mach->vblank_user = user; h->mach->wide_extra = wide;
     h->count = (int)hd.frame; h->snd_seen = h->mach->snd_log_len;
     ga_sound_init(&h->sound, h->mach, 44100);
-    h->state_preview_slot = slot; h->state_preview_ok = 1;
+    h->state_preview_slot = slot; h->state_preview_ok = preview_ok;
     return 1;
 }
 
@@ -2860,7 +2860,7 @@ static int dump_bg_write(IntroHost *h, GaMachine *m, const char *dir,
 static void dump_mkdir(const char *dir)
 {
 #ifdef _WIN32
-    char cmd[1400];
+    char cmd[2900];                    /* holds dir twice */
     snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
     if (system(cmd) != 0) { /* the fopen below fails if it does not succeed */ }
 #else
@@ -3174,7 +3174,7 @@ typedef struct SpriteGroup {
 static void ensure_dir(const char *dir)
 {
 #ifdef _WIN32
-    char cmd[1400];
+    char cmd[2900];                    /* holds dir twice */
     if (dir_exists(dir))
         return;
     snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
@@ -4277,7 +4277,7 @@ static const char *dump_all_char_nome[3] = { "ax", "tyris", "gilius" };
 static int dump_all_mkdir(const char *dir)
 {
 #ifdef _WIN32
-    char cmd[1400];
+    char cmd[2900];                    /* holds dir twice */
     snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
     return system(cmd);
 #else
@@ -4672,14 +4672,18 @@ static int dump_all_run(const char *exe, const char *rom, const char *dir)
             while ((e = readdir(d)) != NULL) {
                 char src[1400], base[1200], dst[1400];
                 size_t len = strlen(e->d_name);
-                int k;
+                int k, w;
                 if (len < 5 || strcmp(e->d_name + len - 4, ".png"))
                     continue;
                 snprintf(base, sizeof base, "%.*s", (int)(len - 4), e->d_name);
-                snprintf(src, sizeof src, "%s/%s", d_bg, e->d_name);
+                w = snprintf(src, sizeof src, "%s/%s", d_bg, e->d_name);
+                if (w < 0 || (size_t)w >= sizeof src) {
+                    fprintf(stderr, "[dump-all] caminho longo demais: %s\n", e->d_name);
+                    continue;
+                }
                 for (k = 1; k <= 8; k *= 2) {
-                    snprintf(dst, sizeof dst, "%s/%s_%dx.png", d_fundo, base, k);
-                    if (!dump_all_scale_png(src, dst, k))
+                    w = snprintf(dst, sizeof dst, "%s/%s_%dx.png", d_fundo, base, k);
+                    if (w < 0 || (size_t)w >= sizeof dst || !dump_all_scale_png(src, dst, k))
                         fprintf(stderr, "[dump-all] falha ao escalar %s\n", src);
                 }
                 nf++;
@@ -5447,8 +5451,6 @@ int main(int argc, char **argv)
     }
     m.vblank_hook = intro_vblank;
     m.vblank_user = &h;
-    const char *state_prefix;   /* --state: dumps VRAM/CRAM/VSRAM/regs of the live frame */
-    const char *state_dir;      /* --state-dir: entra no estado cru do harness de paridade */
     /* The game main loop ($B8C) dispatches modes; the VBlank hook handles
      * timing and presentation. After the splash screen the next mode is still a stub, so
      * we stop when there are no more VBlanks to present. */

@@ -822,7 +822,8 @@ static int hd_lazy_index(Vdp *v, const char *dir) {
     while ((e = readdir(d)) != NULL) {
         unsigned p, pa, fl, row, th, cr;
         VdpHdFile *f;
-        if (e->d_name[0] == '.') continue;
+        size_t len = strlen(e->d_name);
+        if (e->d_name[0] == '.' || len >= sizeof f->name) continue;
         if (!hd_parse_name(e->d_name, &p, &pa, &fl, &row, &th, &cr)) continue;
         if (v->hd_lazy_count == v->hd_lazy_cap) {
             int cap = v->hd_lazy_cap ? v->hd_lazy_cap * 2 : 256;
@@ -835,7 +836,7 @@ static int hd_lazy_index(Vdp *v, const char *dir) {
         f->pattern = (uint16_t)p; f->pal = (uint8_t)pa;
         f->flip = (uint8_t)fl; f->row = (uint8_t)row;
         f->thash = (uint32_t)th; f->cram = (uint32_t)cr;
-        snprintf(f->name, sizeof f->name, "%s", e->d_name);
+        memcpy(f->name, e->d_name, len + 1);
     }
     closedir(d);
     snprintf(v->hd_lazy_dir, sizeof v->hd_lazy_dir, "%s", dir);
@@ -2525,8 +2526,8 @@ int vdp_render(Vdp *v, uint32_t *fb, int w, int h)
     }
     const int objtag = objhd && v->tag_cap >= bw * bh;
 
-    int nthreads = 1;
 #ifdef _OPENMP
+    int nthreads;
     {
         static int nth = -1;
         if (nth < 0) {

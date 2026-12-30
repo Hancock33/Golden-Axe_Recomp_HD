@@ -12066,7 +12066,6 @@ l_11A86:
             return;
         }
     }
-l_11AC2:
     if (ga_read8(m, a0 + 0x42) == 0x8C) {              /* $11AC2 cmpi #$8c → $11AFC */
         u8 lo56 = (u8)(ga_read16(m, a0 + 0x56) & 0xFF); /* $11AFC move.b $56,d0 */
 
@@ -12093,7 +12092,6 @@ l_11AC2:
             m->ram[0xC17C] |= 0x01;                    /* $11AF0 bset #0,$c17c */
         }
     }
-l_11B14:
     if (m->ram[(a0 + 0x51) & 0xFFFF] != 0) {           /* $11B14 tst.b / beq $11B30 */
         if ((m->ram[a0 & 0xFFFF] & 0xFF) == 0xCB) {    /* $11B1A cmpi.b #$cb,(a0) */
             m->ram[(a0 + 0x4D) & 0xFFFF] =             /* $11B20/$11B24 */
@@ -12102,7 +12100,6 @@ l_11B14:
         }
         m->ram[(a0 + 0x51) & 0xFFFF] = 0;              /* $11B2C */
     }
-l_11B30:
     ga_write8(m, a0 + 0x42, 0);                        /* $11B30 */
     ga_write8(m, a0 + 0x4C, 0);                        /* $11B36 */
     enemy_4a_action(m, a0);                            /* $11B3C bra $11DD4 */
@@ -12628,8 +12625,6 @@ static void obj_52_run(GaMachine *m, u32 a0) {
         }
         if (morre) {
             u32 dono = ga_read32(m, a0 + 0x60);                      /* $12FEE movea.l $60(a0),a3 */
-
-l_12FF2:
             m->ram[(dono + 0x4E) & 0xFFFF] &= (u8)~0x04;             /* $12FF2 bclr #2,$4e(a3) */
             m->ram[(dono + 0x4D) & 0xFFFF] = 0;                      /* $12FF8 clr.b $4d(a3) */
             ga_object_kill(m, a0);                                   /* $12FFC jmp $B41C */
@@ -12920,7 +12915,6 @@ static void enemy_type61(GaMachine *m, u32 a0) {
                (u16)(ga_read16(m, a0 + 0x56) - 1));
     if (ga_read16(m, a0 + 0x56) == 0)                                     /* $133D4 bne/bra $133DE */
         goto l_133DE;
-l_133F2:
     if (ga_read32(m, a0 + 0x2C) == 0)                                     /* $133F2 tst.l $2c/beq */
         goto l_1344C;
     {
