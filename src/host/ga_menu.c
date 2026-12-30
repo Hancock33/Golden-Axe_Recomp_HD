@@ -1,5 +1,6 @@
 /* ga_menu.c — menu de abertura HD. Ver ga_menu.h. */
 #include "ga_menu.h"
+#include "ga_touch.h"
 #include "ga_update.h"
 #include "ga_font.h"
 #include "../core/png.h"
@@ -329,7 +330,6 @@ int ga_menu_run(SDL_Window *win, SDL_Renderer *ren, const char *dir, GaMenuChoic
     Fonte fg, fp;
     uint32_t *fb = malloc(MW * MH * 4);
     SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, MW, MH);
-    SDL_GameController *pad = NULL;
     int sel = IT_MENUS, fim = -1, quadro = 0, heroi_ant = c->heroi, troca = 255;
     int item_y[N_IT];
 #ifndef __ANDROID__
@@ -379,8 +379,6 @@ int ga_menu_run(SDL_Window *win, SDL_Renderer *ren, const char *dir, GaMenuChoic
     }
 #endif
     SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
-    for (int i = 0; i < SDL_NumJoysticks() && !pad; i++)
-        if (SDL_IsGameController(i)) pad = SDL_GameControllerOpen(i);
 
     while (fim < 0) {
         SDL_Event e;
@@ -404,24 +402,25 @@ int ga_menu_run(SDL_Window *win, SDL_Renderer *ren, const char *dir, GaMenuChoic
                 else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_z) ativa = 1;
                 else if (k == SDLK_ESCAPE) { if (sel == IT_SAIR) fim = 0; else sel = IT_SAIR; }
                 else if (k == SDLK_F11) c->tela_cheia = !c->tela_cheia, SDL_SetWindowFullscreen(win, c->tela_cheia ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-            } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
-                int b = e.cbutton.button;
+            } else if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERAXISMOTION) {
+                int nav = ga_pad_nav(&e);
+                int b = e.type == SDL_CONTROLLERBUTTONDOWN ? e.cbutton.button : -1;
 #ifndef __ANDROID__
                 if (pop) {
-                    if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) pop_sel ^= 1;
+                    if (nav == GA_NAV_LEFT || nav == GA_NAV_RIGHT) pop_sel ^= 1;
                     else if (b == SDL_CONTROLLER_BUTTON_A || b == SDL_CONTROLLER_BUTTON_START) ativa = 1;
                     else if (b == SDL_CONTROLLER_BUTTON_B || b == SDL_CONTROLLER_BUTTON_BACK) { if (pop == 1) { pop_sel = 1; ativa = 1; } else pop = 0; }
                     continue;
                 }
 #endif
-                if (b == SDL_CONTROLLER_BUTTON_DPAD_UP) sel = (sel + N_IT - 1) % N_IT;
-                else if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) sel = (sel + 1) % N_IT;
-                else if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) mexe = -1;
-                else if (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) mexe = 1;
+                if (nav == GA_NAV_UP) sel = (sel + N_IT - 1) % N_IT;
+                else if (nav == GA_NAV_DOWN) sel = (sel + 1) % N_IT;
+                else if (nav == GA_NAV_LEFT) mexe = -1;
+                else if (nav == GA_NAV_RIGHT) mexe = 1;
                 else if (b == SDL_CONTROLLER_BUTTON_A || b == SDL_CONTROLLER_BUTTON_START) ativa = 1;
                 else if (b == SDL_CONTROLLER_BUTTON_B || b == SDL_CONTROLLER_BUTTON_BACK) sel = IT_SAIR;
-            } else if (e.type == SDL_CONTROLLERDEVICEADDED && !pad) {
-                pad = SDL_GameControllerOpen(e.cdevice.which);
+            } else if (e.type == SDL_CONTROLLERDEVICEADDED || e.type == SDL_CONTROLLERDEVICEREMOVED) {
+                ga_pad_event(&e);            /* the same controllers go on to the game */
             } else if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN) {
                 int ww, wh, lx, ly;
                 float sx, sy;
@@ -661,7 +660,6 @@ int ga_menu_run(SDL_Window *win, SDL_Renderer *ren, const char *dir, GaMenuChoic
     for (int i = 0; i < 9; i++) img_free(&fundo[i]);
     for (int i = 0; i < 3; i++) img_free(&heroi[i]);
     img_free(&titulo); img_free(&fg.a); img_free(&fp.a);
-    if (pad) SDL_GameControllerClose(pad);
     SDL_DestroyTexture(tex);
     free(fb);
     return fim;

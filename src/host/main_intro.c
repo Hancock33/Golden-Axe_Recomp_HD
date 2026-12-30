@@ -1024,8 +1024,8 @@ static void state_menu_draw(IntroHost *h)
     for (y=0;y<SAVE_SLOTS;y++) { state_filename(line,sizeof line,y); snprintf(line,sizeof line,"%c SLOT %d  %s", y==h->state_slot?'>':' ',y+1,state_read_preview(h,y)?"OCUPADO":"VAZIO"); ga_font_draw_scaled(h->fb,W,H,(bx+12)*S,(by+30+y*13)*S,line,y==h->state_slot?0xFFFFFF00u:0xFFFFFFFFu,S); }
     if ((h->state_preview_ok = state_read_preview(h,h->state_slot)))
         for(y=0;y<SAVE_THUMB_H;y++) for(x=0;x<SAVE_THUMB_W;x++) { int dx=bx+154+x,dy=by+30+y; if(dx<bx+bw-4&&dy<by+112) for(sy=0;sy<S;sy++)for(sx=0;sx<S;sx++) h->fb[(size_t)(dy*S+sy)*W+dx*S+sx]=h->state_preview[y*SAVE_THUMB_W+x]; }
-    ga_font_draw_center_scaled(h->fb,W,H,(by+128)*S,"ENTER LOAD   S SAVE",0xFF80C0FFu,S);
-    ga_font_draw_center_scaled(h->fb,W,H,(by+143)*S,"UP DOWN SLOT   F9 ESC FECHA",0xFFA0FFA0u,S);
+    ga_font_draw_center_scaled(h->fb,W,H,(by+128)*S,"ENTER/A LOAD   S/X SAVE",0xFF80C0FFu,S);
+    ga_font_draw_center_scaled(h->fb,W,H,(by+143)*S,"UP DOWN SLOT   F9/ESC/B FECHA",0xFFA0FFA0u,S);
 }
 
 static int state_menu_key(IntroHost *h, SDL_Keycode k)
@@ -1278,6 +1278,14 @@ static void poll_events(IntroHost *h)
     while (SDL_PollEvent(&e)) {
         ga_pad_event(&e);              /* touch and physical control */
         if (ga_pad_take_hd_toggle()) hd_toggle(h, 2);
+        {
+            SDL_Keycode pk = ga_pad_host_key(&e, h->menu_on || h->state_menu_on);
+            if (pk != SDLK_UNKNOWN) {      /* same path as the keyboard */
+                memset(&e, 0, sizeof e);
+                e.type = SDL_KEYDOWN;
+                e.key.keysym.sym = pk;
+            }
+        }
         if (e.type == SDL_QUIT)
             h->quit = 1;
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
@@ -1342,8 +1350,9 @@ static void intro_input(GaMachine *m)
     if (k[SDL_SCANCODE_X] || k[SDL_SCANCODE_K])       b &= (u8)~0x20;   /* C */
     if (k[SDL_SCANCODE_C] || k[SDL_SCANCODE_L])       b &= (u8)~0x40;   /* A */
     if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE]) b &= (u8)~0x80; /* Start */
-    b &= ga_pad_buttons();                /* tap the screen + physical control */
+    b &= ga_pad_buttons(0);               /* tap the screen + physical control */
     m->pad_buttons[0] = b;
+    m->pad_buttons[1] = ga_pad_buttons(1);   /* 2nd controller = player 2 */
 }
 
 /* Input script for dump mode: enters Stage 1 as the gadump oracle
@@ -4231,7 +4240,7 @@ static void intro_vblank(GaMachine *m, void *user)
         present(h);
     poll_events(h);
     if (h->menu_on || h->state_menu_on)
-        m->pad_buttons[0] = 0xFF;       /* menu open: does not send input to the game */
+        m->pad_buttons[0] = m->pad_buttons[1] = 0xFF;       /* menu open: does not send input to the game */
     else
         intro_input(m);
     if (h->quit) {

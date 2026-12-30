@@ -70,6 +70,24 @@ The debug APK is written to `android/goldenaxe/app/build/outputs/apk/debug/app-d
 
 On Android: on-screen D-pad, attack, jump and magic buttons (labels currently in Portuguese: ATAQUE, PULO, MAGIA), **START** and an HD toggle. The magic icon changes with the selected character. On PC: arrows/WASD, Z/J to attack, X/K to jump, C/L for magic, Enter for Start; F6 toggles HD and F11 toggles fullscreen.
 
+### Xbox-style controllers (Windows and Linux)
+
+Xbox controllers, and any other pad that SDL2 recognizes as a game controller, work without setup and can be plugged in at any time. The first one is player 1 (together with the keyboard) and the second one is player 2, for the game's two-player modes.
+
+| Button | In the game | In the menus |
+| --- | --- | --- |
+| D-pad / left stick | Move | Choose and change |
+| A | Attack | Confirm |
+| B | Jump | Back / close |
+| X or Y | Magic | X saves in the save state menu |
+| Menu (Start) | Start / pause | Confirm in the title menu, close in the others |
+| View (Back), tapped | Options menu (F1) | Back / close |
+| View + X | Save states (F9) | |
+| View + Y | HD on/off (F6) | |
+| View + Menu (Start) | Quit | |
+
+On Android, View (Back) is still Start and there are no combinations.
+
 ## Status
 
 **Work in progress.** Some fixes were exercised with controlled tests but still need confirmation in full playthroughs and on Android devices. See the source code for the diagnostic features.

@@ -9,6 +9,11 @@ static Dedo dedos[NF];
 static SDL_GameController *ctl[4];
 static int toque_visto, W = 1920, H = 1080, back_quadros;
 static int hd_requested;
+static int engole;                  /* a menu used the pad: wait until everything is released */
+#ifndef __ANDROID__
+static int view_on, view_combo;     /* View/Back held; already used in a combination */
+static SDL_JoystickID view_pad;
+#endif
 #ifdef __ANDROID__
 static SDL_FingerID hd_finger;
 static int hd_finger_down;
@@ -79,23 +84,96 @@ void ga_pad_event(const SDL_Event *e)
         for (i = 0; i < NF; i++) if (dedos[i].on && dedos[i].id == e->tfinger.fingerId) dedos[i].on = 0;
         break;
     case SDL_CONTROLLERDEVICEADDED:
-        for (int k = 0; k < 4; k++) {
-            if (ctl[k] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(ctl[k])) ==
+        for (i = 0; i < 4; i++)         /* already open (SDL also announces those at start)? */
+            if (ctl[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(ctl[i])) ==
                               SDL_JoystickGetDeviceInstanceID(e->cdevice.which)) break;
-            if (!ctl[k]) { ctl[k] = SDL_GameControllerOpen(e->cdevice.which); break; }
-        }
+        if (i == 4)
+            for (i = 0; i < 4; i++)
+                if (!ctl[i]) { ctl[i] = SDL_GameControllerOpen(e->cdevice.which); break; }
         break;
     case SDL_CONTROLLERDEVICEREMOVED:
         for (int k = 0; k < 4; k++)
             if (ctl[k] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(ctl[k])) == e->cdevice.which) {
                 SDL_GameControllerClose(ctl[k]); ctl[k] = NULL;
             }
+#ifndef __ANDROID__
+        if (view_on && e->cdevice.which == view_pad) view_on = 0;
+#endif
         break;
     case SDL_KEYDOWN:   /* Android "back" button = START (pause) */
         if (e->key.keysym.sym == SDLK_AC_BACK) back_quadros = 8;
         break;
     default: break;
     }
+}
+
+int ga_pad_nav(const SDL_Event *e)
+{
+    /* last direction of each stick; two thresholds so a stick at the edge does not repeat */
+    static struct { SDL_JoystickID id; int8_t dir[2]; } st[4];
+    if (e->type == SDL_CONTROLLERBUTTONDOWN)
+        switch (e->cbutton.button) {
+        case SDL_CONTROLLER_BUTTON_DPAD_UP:    return GA_NAV_UP;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:  return GA_NAV_DOWN;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:  return GA_NAV_LEFT;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return GA_NAV_RIGHT;
+        default: return GA_NAV_NONE;
+        }
+    if (e->type == SDL_CONTROLLERAXISMOTION && (e->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX ||
+                                               e->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)) {
+        int k = e->caxis.which & 3, eixo = e->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY;
+        int v = e->caxis.value, d;
+        if (st[k].id != e->caxis.which) { st[k].id = e->caxis.which; st[k].dir[0] = st[k].dir[1] = 0; }
+        d = v > 20000 ? 1 : v < -20000 ? -1 : (v > -12000 && v < 12000) ? 0 : st[k].dir[eixo];
+        if (d == st[k].dir[eixo]) return GA_NAV_NONE;
+        st[k].dir[eixo] = (int8_t)d;
+        if (d) return eixo ? (d < 0 ? GA_NAV_UP : GA_NAV_DOWN) : (d < 0 ? GA_NAV_LEFT : GA_NAV_RIGHT);
+    }
+    return GA_NAV_NONE;
+}
+
+SDL_Keycode ga_pad_host_key(const SDL_Event *e, int menu)
+{
+#ifndef __ANDROID__
+    static const SDL_Keycode dir[] = { SDLK_UNKNOWN, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT };
+    int nav = ga_pad_nav(e);            /* always: follows the stick outside the menus too */
+    if (e->type == SDL_CONTROLLERBUTTONUP && e->cbutton.button == SDL_CONTROLLER_BUTTON_BACK &&
+        view_on && e->cbutton.which == view_pad) {
+        view_on = 0;
+        if (!view_combo && !menu) { engole = 1; return SDLK_F1; }   /* a tap: options menu */
+        return SDLK_UNKNOWN;
+    }
+    if (menu) {
+        engole = 1;
+        if (nav) return dir[nav];
+        if (e->type != SDL_CONTROLLERBUTTONDOWN) return SDLK_UNKNOWN;
+        switch (e->cbutton.button) {
+        case SDL_CONTROLLER_BUTTON_A: return SDLK_RETURN;
+        case SDL_CONTROLLER_BUTTON_X: return SDLK_s;                /* save, in the state menu */
+        case SDL_CONTROLLER_BUTTON_B:
+        case SDL_CONTROLLER_BUTTON_START:
+        case SDL_CONTROLLER_BUTTON_BACK: return SDLK_ESCAPE;
+        default: return SDLK_UNKNOWN;
+        }
+    }
+    if (e->type != SDL_CONTROLLERBUTTONDOWN) return SDLK_UNKNOWN;
+    if (e->cbutton.button == SDL_CONTROLLER_BUTTON_BACK) {
+        view_on = 1; view_combo = 0; view_pad = e->cbutton.which;
+    } else if (view_on && e->cbutton.which == view_pad) {
+        SDL_Keycode k = SDLK_UNKNOWN;
+        switch (e->cbutton.button) {
+        case SDL_CONTROLLER_BUTTON_START: k = SDLK_ESCAPE; break;   /* quit */
+        case SDL_CONTROLLER_BUTTON_X:     k = SDLK_F9; break;       /* save states */
+        case SDL_CONTROLLER_BUTTON_Y:     k = SDLK_F6; break;       /* HD */
+        default: break;
+        }
+        view_combo = engole = 1;
+        return k;
+    }
+#else
+    (void)e; (void)menu;
+#endif
+    return SDLK_UNKNOWN;
 }
 
 /* ---- positions (in output pixels) ---- */
@@ -144,10 +222,11 @@ static uint8_t botoes_toque(void)
     return v;
 }
 
-static uint8_t botoes_controle(void)
+/* 1st and 3rd controllers = player 1, 2nd and 4th = player 2 */
+static uint8_t botoes_controle(int player)
 {
     uint8_t v = 0xFF;
-    for (int k = 0; k < 4; k++) {
+    for (int k = player; k < 4; k += 2) {
         SDL_GameController *g = ctl[k];
         int ax, ay;
         if (!g) continue;
@@ -161,15 +240,22 @@ static uint8_t botoes_controle(void)
         if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_B)) v &= (uint8_t)~0x20;   /* C: pulo   */
         if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_X) ||
             SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_Y)) v &= (uint8_t)~0x40;   /* A: magia  */
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_START) ||
-            SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_BACK)) v &= (uint8_t)~0x80;
+        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_START)) v &= (uint8_t)~0x80;
+#ifdef __ANDROID__
+        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_BACK)) v &= (uint8_t)~0x80;
+#endif
     }
     return v;
 }
 
-uint8_t ga_pad_buttons(void)
+uint8_t ga_pad_buttons(int player)
 {
-    uint8_t v = botoes_controle();
+    uint8_t v = botoes_controle(player);
+    if (engole) {
+        if ((botoes_controle(0) & botoes_controle(1)) == 0xFF) engole = 0;
+        v = 0xFF;
+    }
+    if (player) return v;                /* touch screen and back button: player 1 only */
     if (ga_pad_visible()) v &= botoes_toque();
     if (back_quadros > 0) { back_quadros--; v &= (uint8_t)~0x80; }
     return v;
