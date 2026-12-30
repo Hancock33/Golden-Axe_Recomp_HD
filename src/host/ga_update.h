@@ -1,7 +1,7 @@
-/* ga_update.h â€” optional downloads and update check from inside the game menu (Windows).
+/* ga_update.h â€” optional downloads and update check from inside the game menu (Windows, Linux).
  *
- * The work is done by the headless helper windows/downloads.ps1, started without a
- * window; it reports progress through a one-line status file "state|percent|detail".
+ * The work is done by the headless helper windows/downloads.ps1 (linux/downloads.py on
+ * Linux, packs only), started without a window; it reports progress through a one-line status file "state|percent|detail".
  * The menu only starts jobs and polls them every frame. */
 #ifndef GA_UPDATE_H
 #define GA_UPDATE_H
@@ -17,7 +17,10 @@ typedef struct GaUpdJob {
     char detail[512];    /* step name, release tag, saved file or error message */
 } GaUpdJob;
 
-int  ga_update_available(void);              /* 1 if the helper script exists (Windows) */
+#if defined(__linux__) && !defined(__ANDROID__)
+void ga_update_init(char **argv);            /* call first in main: keeps what a restart needs */
+#endif
+int  ga_update_available(void);              /* 1 if the helper script exists */
 int  ga_update_start(int action);            /* 1 = started */
 void ga_update_poll(int action, GaUpdJob *out);
 int  ga_update_busy(void);                   /* 1 while a download/install job runs */

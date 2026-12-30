@@ -755,6 +755,12 @@ int ga_smoke_write_defaults(const char *dir) {
         snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
         if (system(cmd) != 0) { /* the fopen below fails if it does not succeed */ }
     }
+#else
+    {
+        char cmd[1200];
+        snprintf(cmd, sizeof cmd, "mkdir -p \"%s\"", dir);
+        if (system(cmd) != 0) { /* the fopen below fails if it does not succeed */ }
+    }
 #endif
     s = ga_smoke_create();
     if (!s)

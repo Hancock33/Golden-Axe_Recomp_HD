@@ -183,7 +183,7 @@ enum { IT_MENUS, IT_JOGAR, IT_HEROI, IT_INICIO, IT_FUNDO, IT_HDHEROI, IT_TELA,
        IT_IDIOMA, IT_SAIR, N_IT };
 
 #ifndef __ANDROID__
-/* Pop-ups (Windows): new version and optional downloads, per language */
+/* Pop-ups (PC): new version and optional downloads, per language */
 typedef struct PopText {
     const char *newver, *hd, *pc6, *yes, *no, *ok, *downloading, *verifying, *installing,
                *done_release, *done_hd, *done_pc6, *error, *background;

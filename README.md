@@ -1,6 +1,6 @@
 # Golden Axe Recomp HD
 
-A native C port based on the analysis and decompilation of Golden Axe for the Sega Mega Drive / Genesis, running on Windows and Android. The renderer also supports optional, locally installed HD packs.
+A native C port based on the analysis and decompilation of Golden Axe for the Sega Mega Drive / Genesis, running on Windows, Linux and Android. The renderer also supports optional, locally installed HD packs.
 
 **This repository does not include the ROM, game files, HD textures, extracted images, APKs or executables.** Everyone must provide their own legally obtained ROM. This project is not affiliated with or endorsed by SEGA.
 
@@ -23,6 +23,7 @@ Only **one exact ROM** works: **Golden Axe (World), revision 00**. Check your fi
 
 - **Android:** when the app opens, pick your ROM with the file picker. It is copied to the app's private folder. On later launches you can play or choose another ROM. Uninstalling the app removes that copy.
 - **Windows:** place your ROM at `rom/Golden_Axe.bin`, pass `--rom "path/to/your-rom.bin"`, or choose the file in the dialog that opens when the default ROM is missing. Run the program from the project root.
+- **Linux:** place your ROM at `rom/Golden_Axe.bin` (in the current folder, or next to the executable) or pass `--rom /path/to/your-rom.bin`. There is no file picker.
 
 Files are used locally only; the app never uploads them anywhere.
 
@@ -37,6 +38,21 @@ bash build.sh
 ```
 
 Without `--rom`, the app looks for `rom/Golden_Axe.bin` and offers the file picker if it does not exist. The build copies the SDL2 DLL into `build/`. The game runs fine without the HD pack; the art packs used during development are not distributed here.
+
+The CMake project described below also builds with MinGW-w64.
+
+## Building on Linux
+
+Requirements: GCC or Clang with OpenMP, CMake 3.16+ and the SDL2 development files. Python 3 is only needed at run time, for the optional in-game HD texture download.
+
+```bash
+sudo apt install build-essential cmake libsdl2-dev     # Debian/Ubuntu
+cmake -S . -B build
+cmake --build build --parallel
+./build/goldenaxe --rom /path/to/Golden_Axe.bin
+```
+
+Run it from a folder you can write to: `data/`, `savestates/` and `goldenaxe.cfg` are read from and written to the current folder. Use `-DGA_OPENMP=OFF` for a single-threaded renderer. `cmake --install build` installs the executable to `bin/` and the download helper to `share/goldenaxe/`.
 
 ## Building on Android
 
@@ -62,20 +78,20 @@ The SDL2 Java code included in `android/goldenaxe/app/src/main/java/org/libsdl/a
 
 ## Optional downloads and updates
 
-The game runs without any HD pack. On Windows everything happens inside the title menu, with no extra windows:
+The game runs without any HD pack. On Windows and Linux everything happens inside the title menu, with no extra windows:
 
 - **HD textures:** if the pack is not installed, the HD options show "No". Turning one of them on asks once to download the pack (about 240 MB); after the download and the SHA-256 check, the game restarts with HD enabled.
 - **6× backgrounds (PC):** choosing the 6× HD resolution without this pack asks to download it (about 230 MB).
-- **New versions:** when a newer release exists, a single pop-up offers to download it; the ZIP is saved to the Downloads folder and installed manually.
+- **New versions (Windows only):** when a newer release exists, a single pop-up offers to download it; the ZIP is saved to the Downloads folder and installed manually.
 
-Downloads are done by `downloads.ps1` (keep it next to `goldenaxe.exe`), which runs hidden, verifies the package against the manifest at `https://raw.githubusercontent.com/TheOmega-hash/Golden-Axe-HD-Assets/main/manifest.json` and installs it into `data/`. On Android, the start screen offers HD texture downloads and automatically checks for new versions. The ROM is always chosen by the user and is never part of the packs.
+Downloads are done by `downloads.ps1` on Windows and `downloads.py` on Linux (keep it next to the executable), which runs hidden, verifies the package against the manifest at `https://raw.githubusercontent.com/TheOmega-hash/Golden-Axe-HD-Assets/main/manifest.json` and installs it into `data/`. On Android, the start screen offers HD texture downloads and automatically checks for new versions. The ROM is always chosen by the user and is never part of the packs.
 
-### Manual install of the HD textures (Windows)
+### Manual install of the HD textures (Windows and Linux)
 
 If the in-game download fails (firewall, proxy, slow connection), install the pack by hand:
 
 1. Download `Golden-Axe-HD-Textures-2.zip` from the [latest release](https://github.com/TheOmega-hash/Golden-Axe_Recomp_HD/releases/latest).
-2. Extract it **into the game folder** (the folder with `goldenaxe.exe`). It creates/updates the `data` folder: `data/hd_bg_v8`, `data/hdobj`, `data/hd_tex` and `data/menu`. Allow overwriting old files.
+2. Extract it **into the game folder** (the folder with `goldenaxe.exe`; on Linux, the folder you run the game from). It creates/updates the `data` folder: `data/hd_bg_v8`, `data/hdobj`, `data/hd_tex` and `data/menu`. Allow overwriting old files.
 3. Check that `data/hdobj/pack-2.txt` exists, then start the game and turn HD on (F6 or the menu).
 
 On Android, use **Download or update HD textures** on the start screen (the app folder is not reachable by most file managers).

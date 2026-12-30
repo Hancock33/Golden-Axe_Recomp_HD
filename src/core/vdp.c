@@ -1492,6 +1492,12 @@ int vdp_hd_tex_dump_flush(Vdp *v, const char *dir, const char *rom_path) {
         snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
         if (system(cmd) != 0) { /* the fopen below fails if it does not succeed */ }
     }
+#else
+    {
+        char cmd[1200];
+        snprintf(cmd, sizeof cmd, "mkdir -p \"%s\"", dir);
+        if (system(cmd) != 0) { /* the fopen below fails if it does not succeed */ }
+    }
 #endif
     snprintf(path, sizeof path, "%s/keys.txt", dir);
     keys = fopen(path, "wb");

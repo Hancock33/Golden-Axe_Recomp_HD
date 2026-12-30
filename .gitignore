@@ -10,6 +10,8 @@
 !*.sh
 !*.bat
 !*.ps1
+!/CMakeLists.txt
+!/linux/downloads.py
 !/.gitignore
 !/.gitattributes
 !/README.md

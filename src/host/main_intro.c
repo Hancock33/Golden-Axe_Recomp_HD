@@ -182,6 +182,7 @@
 #include <commdlg.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #define _mkdir(p) mkdir((p), 0755)
 #endif
 
@@ -2736,16 +2737,13 @@ static int dump_cena_write(IntroHost *h, GaMachine *m, const char *dir,
 static int dump_bg_write(IntroHost *h, GaMachine *m, const char *dir,
                          const char *scene)
 {
-    char path[1024], cmd[1200];
+    char path[1024];
     uint32_t *rgba;
     int W, H, cx, cy, x, y;
 
     if (!h || !m || !dir || !scene)
         return 0;
-#ifdef _WIN32
-    snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
-    if (system(cmd) != 0) { /* the fopen below fails if it does not succeed */ }
-#endif
+    dump_mkdir(dir);
     if (!strncmp(scene, "stage", 5)) {
         int width = ga_read16(m, 0xFFC202);
         int rows = (ga_read16(m, 0xFFC226) + 0xE0) / 16;
@@ -3182,7 +3180,7 @@ static void ensure_dir(const char *dir)
     snprintf(cmd, sizeof cmd, "if not exist \"%s\" mkdir \"%s\"", dir, dir);
     if (system(cmd) != 0) { /* the fopen below fails if it doesn't */ }
 #else
-    (void)dir;
+    mkdir(dir, 0755);                  /* already existing is fine */
 #endif
 }
 
@@ -4294,11 +4292,15 @@ static int dump_all_mkdir(const char *dir)
  * with spaces); wrapping everything in another pair of quotes is the standard workaround. */
 static int dump_all_system(const char *cmd)
 {
-    char full[8400];
     printf("[dump-all] %s\n", cmd);
     fflush(stdout);
+#ifdef _WIN32
+    char full[8400];
     snprintf(full, sizeof full, "\"%s\"", cmd);
     return system(full);
+#else
+    return system(cmd);
+#endif
 }
 
 /* nearest Nx of a PNG (same result as bg4x, without depending on the tool). */
@@ -4583,6 +4585,12 @@ static void dump_all_readme(const char *dir)
            (double)bytes / (1024.0 * 1024.0));
 }
 
+#ifdef _WIN32
+#define DIR_SEP "\\"
+#else
+#define DIR_SEP "/"
+#endif
+
 static int dump_all_run(const char *exe, const char *rom, const char *dir)
 {
     char cmd[8192];
@@ -4590,11 +4598,11 @@ static int dump_all_run(const char *exe, const char *rom, const char *dir)
     int i, n = (int)(sizeof dump_all_sessoes / sizeof dump_all_sessoes[0]);
     long long bytes;
 
-    snprintf(d_sprites, sizeof d_sprites, "%s\\sprites", dir);
-    snprintf(d_atlas, sizeof d_atlas, "%s\\atlas", dir);
-    snprintf(d_magia, sizeof d_magia, "%s\\magia", dir);
-    snprintf(d_bg, sizeof d_bg, "%s\\_bg1x", dir);
-    snprintf(d_fundo, sizeof d_fundo, "%s\\fundo", dir);
+    snprintf(d_sprites, sizeof d_sprites, "%s" DIR_SEP "sprites", dir);
+    snprintf(d_atlas, sizeof d_atlas, "%s" DIR_SEP "atlas", dir);
+    snprintf(d_magia, sizeof d_magia, "%s" DIR_SEP "magia", dir);
+    snprintf(d_bg, sizeof d_bg, "%s" DIR_SEP "_bg1x", dir);
+    snprintf(d_fundo, sizeof d_fundo, "%s" DIR_SEP "fundo", dir);
     dump_all_mkdir(dir);
     dump_all_mkdir(d_sprites);
     dump_all_mkdir(d_atlas);
@@ -4617,7 +4625,7 @@ static int dump_all_run(const char *exe, const char *rom, const char *dir)
         snprintf(cmd, sizeof cmd,
                  "\"%s\" --no-cfg --no-hd-tex%s --frames %d --script \"%s\" "
                  "--char %d --magic %d --dump-sprites-cena \"%s\" "
-                 "--dump-magic \"%s\\%s_%s\" --dump-bg \"%s\"%s",
+                 "--dump-magic \"%s" DIR_SEP "%s_%s\" --dump-bg \"%s\"%s",
                  exe, romflag, frames, script, s->chr, s->magia, d_sprites,
                  d_magia, cena, dump_all_char_nome[s->chr], d_bg,
                  s->stage ? " --start-scene 1" : "");
@@ -4702,6 +4710,24 @@ static void windows_chdir_exe(void)
     *sep = 0;
     SetCurrentDirectoryW(dir);
 }
+#elif defined(__linux__) && !defined(__ANDROID__)
+/* Started without arguments (file manager, launcher): if the current folder is not a game
+ * folder, run from the executable folder, as on Windows. */
+static void linux_chdir_exe(void)
+{
+    char dir[4096], *sep;
+    ssize_t n;
+    if (access("rom/Golden_Axe.bin", R_OK) == 0) return;
+    n = readlink("/proc/self/exe", dir, sizeof dir - 32);   /* room for the suffix below */
+    if (n <= 0) return;
+    dir[n] = 0;
+    sep = strrchr(dir, '/');
+    if (!sep || sep == dir) return;
+    strcpy(sep, "/rom/Golden_Axe.bin");
+    if (access(dir, R_OK) != 0) return;
+    *sep = 0;
+    if (chdir(dir) != 0) fprintf(stderr, "[erro] chdir: %s\n", dir);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -4721,6 +4747,9 @@ int main(int argc, char **argv)
 
 #ifdef _WIN32
     if (argc == 1) windows_chdir_exe();
+#elif defined(__linux__) && !defined(__ANDROID__)
+    ga_update_init(argv);              /* before chdir: paths may be relative */
+    if (argc == 1) linux_chdir_exe();
 #endif
 #ifdef __ANDROID__
     ga_android_prepare();              /* copia os assets e entra na pasta */
@@ -5085,7 +5114,10 @@ int main(int argc, char **argv)
         }
     }
 #else
-    (void)rom_explicit;
+    if (!f && !rom_explicit && !h.dump)
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Golden Axe Recomp HD - ROM not found",
+                                 "Place the ROM at rom/Golden_Axe.bin or start the game with "
+                                 "--rom /path/to/rom.bin", NULL);
 #endif
     if (!f) { fprintf(stderr, "[erro] ROM não encontrada: %s (use --rom ARQUIVO)\n", rompath); return 1; }
     if (fseek(f, 0, SEEK_END) != 0 || (rom_size = ftell(f)) != 524288 || fseek(f, 0, SEEK_SET) != 0) {
@@ -5369,7 +5401,7 @@ int main(int argc, char **argv)
                 ga_direct_player_init(&m, (u8)mc.heroi);
                 ga_write16(&m, 0xFFC170, 0x000C);          /* pede o modo 3 */
             }
-#ifdef _WIN32
+#ifndef __ANDROID__
             if (menu_r == 2) {                  /* HD pack just installed: restart to load it */
                 cfg_note(&h);
                 ga_update_restart();
