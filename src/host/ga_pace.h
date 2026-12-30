@@ -2,22 +2,24 @@
  *
  * Each game frame also produces 1/60 s of sound, so the game speed must not follow the
  * display: with vsync at 32 Hz (Remote Desktop) or 50 Hz the sound device would starve.
- * When the game is late, frames are computed but not shown (up to 3 in a row). Pure
+ * When the game is late (slow display, or a CPU too slow to draw every HD frame) the game
+ * goes on but frames are neither drawn nor shown, up to GA_PACE_MAX_SKIP in a row. Pure
  * functions: the current time in ms comes from the caller. */
 #ifndef GA_PACE_H
 #define GA_PACE_H
 
 #define GA_PACE_FRAME_MS (1000.0 / 60.0)
+#define GA_PACE_MAX_SKIP 5          /* still draws at least 10 times per second */
 
 typedef struct GaPace {
     double next;            /* when the current frame should end (0 = not started) */
     int skipped;            /* frames not shown in a row */
 } GaPace;
 
-/* 1 = show this frame, 0 = late: skip it */
+/* Before drawing: 1 = draw and show this frame, 0 = at least a frame late: skip it */
 static inline int ga_pace_show(GaPace *p, double now)
 {
-    if (p->next > 0 && now - p->next > GA_PACE_FRAME_MS && p->skipped < 3) {
+    if (p->next > 0 && now > p->next && p->skipped < GA_PACE_MAX_SKIP) {
         p->skipped++;
         return 0;
     }
@@ -29,7 +31,7 @@ static inline int ga_pace_show(GaPace *p, double now)
 static inline double ga_pace_end(GaPace *p, double now)
 {
     double wait;
-    if (p->next <= 0 || now - p->next > 100.0)
+    if (p->next <= 0 || now - p->next > 250.0)
         p->next = now;                   /* start, or a long stop (loading, pause) */
     wait = p->next - now;
     p->next += GA_PACE_FRAME_MS;

@@ -27,6 +27,7 @@ int ga_audio_open(GaAudio *a, unsigned sample_rate)
     memset(a, 0, sizeof *a);
     a->sample_rate = sample_rate ? sample_rate : 44100;
     a->gain_q8 = GA_AUDIO_GAIN_PADRAO;
+    a->target = GA_AUDIO_TARGET;
     a->fill_avg = GA_AUDIO_TARGET;
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
@@ -117,7 +118,7 @@ static int ring_put(GaAudio *a, double sample)
 
 /* Rate control: the game clock and the sound card clock are never exactly equal, so the
  * ring would slowly empty or fill up. The samples are stretched or squeezed (at most 1.5%,
- * linear interpolation) to keep it around GA_AUDIO_TARGET. At exactly 1.0 they pass
+ * linear interpolation) to keep it around `target`. At exactly 1.0 they pass
  * unchanged. The level is averaged so the pitch does not wobble with each callback. */
 void ga_audio_push(GaAudio *a, const short *mono, unsigned n)
 {
@@ -125,7 +126,7 @@ void ga_audio_push(GaAudio *a, const short *mono, unsigned n)
     double fill = (double)((a->wr - a->rd) % GA_AUDIO_RING), step;
 
     a->fill_avg += (fill - a->fill_avg) / 32.0;
-    step = (a->fill_avg - GA_AUDIO_TARGET) / GA_AUDIO_TARGET * 0.03;
+    step = (a->fill_avg - a->target) / a->target * 0.03;
     if (step > 0.015) step = 0.015;
     if (step < -0.015) step = -0.015;
     step += 1.0;
@@ -154,7 +155,7 @@ void ga_audio_mix(GaAudio *a, short *dst, unsigned frames)
     } else {
         /* (Re)start only with a reserve in the ring: one longer pause is less audible than
          * a click in every callback. */
-        if (!a->playing && (a->wr - a->rd) % GA_AUDIO_RING >= GA_AUDIO_TARGET)
+        if (!a->playing && (a->wr - a->rd) % GA_AUDIO_RING >= a->target)
             a->playing = 1;
         for (i = 0; i < frames; i++) {
             short s;
@@ -162,6 +163,8 @@ void ga_audio_mix(GaAudio *a, short *dst, unsigned frames)
                 s = a->ring[a->rd];
                 a->rd = (a->rd + 1u) % GA_AUDIO_RING;
             } else {
+                if (a->playing && a->target < GA_AUDIO_TARGET_MAX)
+                    a->target += 1024;       /* the game delivers in bursts: more reserve */
                 a->playing = 0;
                 a->underruns++;
                 s = (short)(a->last_out * 63 / 64);   /* fades out: no click */

@@ -248,6 +248,8 @@ typedef struct IntroHost {
     const char *state_prefix;   /* --state: dumps VRAM/CRAM/VSRAM/regs of the live frame */
     const char *state_dir;      /* --state-dir: entra no estado cru do harness de paridade */
     GaPace pace;         /* 60 frames per second */
+    double sp_t0, sp_draw, sp_present;   /* speed_report: window of 5 s */
+    int sp_frames, sp_shown;
     GaAudio audio;
     int  audio_test;
     int  audio_gain;             /* --audio-gain: ganho mestre (Q8)            */
@@ -4039,12 +4041,34 @@ static double now_ms(void)
     return (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency();
 }
 
+/* Every 5 s, only if the machine is not keeping up: where the time goes (console). */
+static void speed_report(IntroHost *h, int shown, double draw_ms, double present_ms)
+{
+    double now = now_ms(), dt = now - h->sp_t0;
+    if (h->sp_t0 <= 0 || dt > 10000.0) {         /* start, or a long stop */
+        h->sp_t0 = now; h->sp_frames = h->sp_shown = 0; h->sp_draw = h->sp_present = 0;
+        return;
+    }
+    h->sp_frames++; h->sp_shown += shown;
+    h->sp_draw += draw_ms; h->sp_present += present_ms;
+    if (dt < 5000.0) return;
+    if (h->sp_shown && h->sp_shown * 1000.0 / dt < 50.0) {
+        printf("[speed] game %.0f fps (60 = normal), shown %.0f fps; per shown frame: "
+               "draw %.1f ms, present %.1f ms; HD scale %dx\n",
+               h->sp_frames * 1000.0 / dt, h->sp_shown * 1000.0 / dt,
+               h->sp_draw / h->sp_shown, h->sp_present / h->sp_shown, h->render_scale);
+        fflush(stdout);
+    }
+    h->sp_t0 = now; h->sp_frames = h->sp_shown = 0; h->sp_draw = h->sp_present = 0;
+}
+
 /* VBlank hook: called by the disassembled code at each wait. */
 static void intro_vblank(GaMachine *m, void *user)
 {
     IntroHost *h = (IntroHost *)user;
     char path[512];
     double dt_sound = 0.0, dt_smoke = 0.0, dt_render = 0.0;
+    int show = 1;                    /* 0 = late: this frame is not drawn */
 
     /* New sound commands of the game: they are already in Z80 RAM ($1C05/06/07)
      * and are read by the driver; here we only keep the observation counter. */
@@ -4130,6 +4154,8 @@ static void intro_vblank(GaMachine *m, void *user)
     wide_world_update(h, m, m->mode_entry);
     smoke_update(h, m);              /* game events -> particles */
     video_sync_scale(h);             /* output scale follows the window */
+    if (!h->dump)
+        show = ga_pace_show(&h->pace, now_ms());
     {
         int fw, fh;
         fb_dims(h, &fw, &fh);
@@ -4178,7 +4204,7 @@ static void intro_vblank(GaMachine *m, void *user)
             dt_render = render_timed(h, fw, fh);
             if (h->dump_tex_frames > 0 && --h->dump_tex_frames == 0)
                 dump_atlas_build_mem(h, h->tex_scene ? h->tex_scene : "cena");
-        } else {
+        } else if (show) {
             dt_render = render_timed(h, fw, fh);
         }
     }
@@ -4195,11 +4221,12 @@ static void intro_vblank(GaMachine *m, void *user)
             h->bench_stage_sound += dt_sound;
         }
     }
-    if (h->menu_on)
+    /* only over a fresh frame: they darken what is already there */
+    if (show && h->menu_on)
         menu_draw(h);
-    else if (h->state_menu_on)
+    else if (show && h->state_menu_on)
         state_menu_draw(h);
-    if (h->win)
+    if (show && h->win)
         hd_notice_draw(h);           /* F2/F3/F4 warning (only with window) */
     if (h->dump_bg_dir && h->dump_bg_frames > 0 && --h->dump_bg_frames == 0 &&
         h->bg_scene && strcmp(h->bg_scene, "boot"))
@@ -4236,8 +4263,12 @@ static void intro_vblank(GaMachine *m, void *user)
         return;
     }
 
-    if (ga_pace_show(&h->pace, now_ms()))
-        present(h);
+    {
+        double t0 = now_ms();
+        if (show)
+            present(h);
+        speed_report(h, show, dt_render * 1000.0, now_ms() - t0);
+    }
     poll_events(h);
     if (h->menu_on || h->state_menu_on)
         m->pad_buttons[0] = m->pad_buttons[1] = 0xFF;       /* menu open: does not send input to the game */
@@ -5359,6 +5390,12 @@ int main(int argc, char **argv)
         h.ren = SDL_CreateRenderer(h.win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
         if (!h.ren)
             h.ren = SDL_CreateRenderer(h.win, -1, SDL_RENDERER_SOFTWARE);
+        {
+            SDL_RendererInfo ri;
+            if (h.ren && SDL_GetRendererInfo(h.ren, &ri) == 0)
+                printf("[video] renderer: %s%s\n", ri.name,
+                       (ri.flags & SDL_RENDERER_SOFTWARE) ? " (software, slow)" : "");
+        }
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
         h.render_scale = host_render_scale(&h);
         vdp_set_out_scale(&h.vdp, h.render_scale);

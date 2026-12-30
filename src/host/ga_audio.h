@@ -31,6 +31,7 @@ extern "C" {
 
 #define GA_AUDIO_RING 32768           /* samples (stereo frames)         */
 #define GA_AUDIO_TARGET 3072          /* reserve kept in the ring (70 ms)  */
+#define GA_AUDIO_TARGET_MAX 6144      /* after underruns, on slow machines  */
 #define GA_AUDIO_GAIN_PADRAO 256      /* 1.0x in Q8 (the core already limits)    */
 
 typedef struct GaAudio {
@@ -55,6 +56,7 @@ typedef struct GaAudio {
     volatile unsigned rd, wr;
     int      playing;           /* callback: 0 = waiting for the reserve  */
     short    last_out;          /* callback: last sample played           */
+    volatile unsigned target;   /* reserve in use (grows after underruns) */
     double   fill_avg;          /* producer: average ring level           */
     double   rs_pos, rs_prev;   /* producer: rate correction state        */
 
