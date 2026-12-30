@@ -6,7 +6,9 @@
  * $4000/$4001 (YM2612) and $7F11 (PSG) to the chips.
  *
  * The VDP's VBlank raises the Z80's IRQ (IM 1 -> $0038), which is the driver's
- * clock. `ga_sound_frame` runs the cycles of a frame and generates the samples.
+ * clock. `ga_sound_frame` runs the cycles of a frame and generates the samples. Each write
+ * to the chips takes effect at its own time inside the frame: the voices are PCM samples
+ * written to the DAC thousands of times per second.
  */
 #ifndef GA_SOUND_H
 #define GA_SOUND_H
@@ -37,6 +39,8 @@ typedef struct GaSound {
 
     int16_t  buf[GA_SOUND_MAX_SAMPLES];
     unsigned buf_len;
+    unsigned buf_pos;                 /* samples of this frame already generated */
+    uint64_t frame_cycle0;            /* z80.cycles at the start of the frame */
 
     int      enabled;
     u32      frames;

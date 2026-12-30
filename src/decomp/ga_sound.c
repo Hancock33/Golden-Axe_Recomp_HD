@@ -27,6 +27,46 @@ static void snd_log_write(GaSound *s, u8 port, u8 reg, u8 data) {
     s->ym_log_writes++;
 }
 
+/* ---- sample generation --------------------------------------------- */
+
+/* Generates the samples of the frame up to (not including) `end`. */
+static void snd_render_to(GaSound *s, unsigned end) {
+    int16_t ym[256], psg[256];
+
+    if (end > s->samples_per_frame)
+        end = s->samples_per_frame;
+    while (s->buf_pos < end) {
+        unsigned n = end - s->buf_pos;
+        if (n > 256)
+            n = 256;
+        ym2612_render(&s->ym, ym, n);
+        sn76489_render(&s->psg, psg, n);
+        for (unsigned i = 0; i < n; i++) {
+            int v = ym[i] + psg[i];
+            /* Soft limiter on peaks (the simplified FM with 6 channels gets
+             * close to the top of the scale): above ±24576 it compresses 3:1
+             * instead of cutting hard — keeps the music high without audible
+             * distortion. */
+            if (v > 24576)
+                v = 24576 + (v - 24576) / 3;
+            else if (v < -24576)
+                v = -24576 + (v + 24576) / 3;
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            s->buf[s->buf_pos + i] = (int16_t)v;
+        }
+        s->buf_pos += n;
+    }
+}
+
+/* Before a write to a chip: generates everything up to the current Z80 time, with the
+ * previous state. Without this only the last DAC value of each frame was heard, i.e. the
+ * voices played at 60 samples per second (weak static). */
+static void snd_catch_up(GaSound *s) {
+    uint64_t t = s->z80.cycles - s->frame_cycle0;
+    snd_render_to(s, (unsigned)(t * s->samples_per_frame / s->cycles_per_frame));
+}
+
 /* ---- Z80 memory map ------------------------------------------ */
 
 static uint8_t snd_read(void *user, uint16_t addr) {
@@ -99,6 +139,8 @@ static void snd_write(void *user, uint16_t addr, uint8_t val) {
                                                  (u16)(s->z80.sp + 1)) << 8));
         s->ym_log_n++;
         snd_log_write(s, (u8)(addr & 3), s->ym_log_reg[slot], val);
+        if (addr & 1)
+            snd_catch_up(s);
         ym2612_write(&s->ym, addr & 3, val);
         s->ym_writes++;
         return;
@@ -110,6 +152,7 @@ static void snd_write(void *user, uint16_t addr, uint8_t val) {
         s->psg_log_pc[slot] = s->z80.pc;
         s->psg_log_n++;
         snd_log_write(s, 4, 0xFF, val);
+        snd_catch_up(s);
         sn76489_write(&s->psg, val);
         s->psg_writes++;
         return;
@@ -265,34 +308,16 @@ void ga_sound_frame(GaSound *s) {
     s->frames++;
     z80_irq(&s->z80);
     s->irqs++;
+    s->buf_pos = 0;
+    s->frame_cycle0 = s->z80.cycles;
     cycles = s->cycles_per_frame + s->cycles_rest;
     {
         int used = z80_run(&s->z80, (int)cycles);
         s->cycles_rest = cycles - (unsigned)used;
     }
     s->bad_ops = (u32)z80_bad_op;
-    {
-        int16_t ym[GA_SOUND_MAX_SAMPLES];
-        int16_t psg[GA_SOUND_MAX_SAMPLES];
-        unsigned n = s->samples_per_frame;
-        ym2612_render(&s->ym, ym, n);
-        sn76489_render(&s->psg, psg, n);
-        for (unsigned i = 0; i < n; i++) {
-            int v = ym[i] + psg[i];
-            /* Soft limiter on peaks (the simplified FM with 6 channels gets
-             * close to the top of the scale): above ±24576 it compresses 3:1
-             * instead of cutting hard — keeps the music high without audible
-             * distortion. */
-            if (v > 24576)
-                v = 24576 + (v - 24576) / 3;
-            else if (v < -24576)
-                v = -24576 + (v + 24576) / 3;
-            if (v > 32767) v = 32767;
-            if (v < -32768) v = -32768;
-            s->buf[i] = (int16_t)v;
-        }
-        s->buf_len = n;
-    }
+    snd_render_to(s, s->samples_per_frame);
+    s->buf_len = s->samples_per_frame;
 }
 
 unsigned ga_sound_mix(GaSound *s, int16_t *dst, unsigned frames) {
