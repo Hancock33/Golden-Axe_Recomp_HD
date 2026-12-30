@@ -2374,8 +2374,9 @@ static int fdiv(int a, int b) { return (a >= 0) ? a / b : -((-a + b - 1) / b); }
  * (more front) is visible. The sample is from the center of the output pixel;
  * with the image larger than the output it averages the block. */
 static void objdraw_pass(Vdp *v, uint32_t *fb, int w, int h, int S,
-                         int bw, int bh, int xoff)
+                         int bw, int bh, int xoff, int nthreads)
 {
+    (void)nthreads;
     int order[VDP_MAX_OBJDRAW], n = v->objdraw_n;
     for (int i = 0; i < n; i++) order[i] = i;
     for (int i = 1; i < n; i++) {                 /* insertion sort por first */
@@ -2400,10 +2401,14 @@ static void objdraw_pass(Vdp *v, uint32_t *fb, int w, int h, int S,
         if (y0 < 0) y0 = 0;
         if (x1 > w) x1 = w;
         if (y1 > h) y1 = h;
+        if (y1 > bh * S) y1 = bh * S;
+        /* rows are independent; the objects stay in order (from back to front) */
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 8) num_threads(nthreads) if(nthreads > 1 && (y1 - y0) * (x1 - x0) > 16384)
+#endif
         for (int y = y0; y < y1; y++) {
             const int by = y / S;
             int Yc, iy;
-            if (by >= bh) break;
             Yc = fdiv((2 * y + 1) * K, 2 * S) - bys * K;
             iy = d->oy + Yc - blk / 2;
             if (iy + blk <= 0 || iy >= d->h) continue;
@@ -2526,8 +2531,15 @@ int vdp_render(Vdp *v, uint32_t *fb, int w, int h)
     }
     const int objtag = objhd && v->tag_cap >= bw * bh;
 
+    /* HD background read without averaging (see bg_sample): position, inside the block of
+     * the PNG, of each output subpixel */
+    const int bgF = v->bg_scale > 0 ? v->bg_scale : 1;
+    const int bg_direct = S <= 16 && (bgF <= S || !v->bg_filter);
+    int bg_off[16] = {0};
+    for (int i = 0; i < S && i < 16; i++) bg_off[i] = (2 * i + 1) * bgF / (2 * S);
+
+    int nthreads = 1;
 #ifdef _OPENMP
-    int nthreads;
     {
         static int nth = -1;
         if (nth < 0) {
@@ -2760,6 +2772,43 @@ int vdp_render(Vdp *v, uint32_t *fb, int w, int h)
              * scale — and priority is resolved with the effective opacity of
              * each layer. Without HD pack (`tex == NULL`) none of this changes the
              * result: byte-for-byte parity with the console render. */
+            /* Most of the screen: only the HD background varies inside the base pixel, and
+             * without averaging. Same result as the general loop below, without going
+             * through every layer for each output pixel. */
+            if (b_bg && !a_bg && bg_direct && !a_cell.tex && !b_cell.tex &&
+                !s_cell.tex && !sm_back_on && !sm_mid_on && !sm_front_on &&
+                !v->hd_cell_mask && v->bg_rgba && v->bg_w > 0 && v->bg_h > 0 &&
+                (bx + 1) * S <= w && (by + 1) * S <= h &&
+                (!a_op || (a_col >> 24) == 255u) && (!s_vdp_op || (s_col >> 24) == 255u)) {
+                const int a_code = a_op ? (a_prio ? 2 : 0) : -1;
+                const int s_code = s_vdp_op ? (s_prio ? 3 : 1) : -1;
+                const int b_code = b_prio ? 2 : 0;
+                const uint32_t top = s_code > a_code ? s_col : a_col;
+                uint32_t *o = fb + (size_t)(by * S) * (size_t)w + (size_t)(bx * S);
+                if (a_code >= b_code || s_code > b_code) {   /* background covered */
+                    for (int ry = 0; ry < S; ++ry, o += w)
+                        for (int rx = 0; rx < S; ++rx) o[rx] = top;
+                    continue;
+                }
+                int sx = b_bpx * bgF, sy = b_bpy * bgF, solid = 1;
+                while (sx < 0) sx += v->bg_w;
+                while (sx >= v->bg_w) sx -= v->bg_w;
+                while (sy < 0) sy += v->bg_h;
+                while (sy >= v->bg_h) sy -= v->bg_h;
+                if (sx + bgF <= v->bg_w && sy + bgF <= v->bg_h) {
+                    const uint32_t *src = v->bg_rgba + (size_t)sy * (size_t)v->bg_w + (size_t)sx;
+                    for (int ry = 0; ry < S && solid; ++ry, o += w) {
+                        const uint32_t *line = src + (size_t)bg_off[ry] * (size_t)v->bg_w;
+                        for (int rx = 0; rx < S; ++rx) {
+                            const uint32_t c = line[bg_off[rx]];
+                            o[rx] = c;
+                            solid &= (c >> 24) == 255u;
+                        }
+                    }
+                    if (solid) continue;     /* otherwise the loop below redoes the block */
+                }
+            }
+            const uint32_t behind = sky_col ? hd_stage1_sky_sample(v, bx - xoff, by) : backdrop;
             const int uniform = !a_bg && !b_bg &&
                 !hd_cell_varies(v, &a_cell, S) &&
                 !hd_cell_varies(v, &b_cell, S) &&
@@ -2805,8 +2854,7 @@ int vdp_render(Vdp *v, uint32_t *fb, int w, int h)
                      * dark rectangles at the tile boundaries. The order is
                      * the same as the effective hardware code: B, A (wins
                      * ties), sprite prio 0, B/A prio 1 and sprite prio 1. */
-                    c = sky_col ? hd_stage1_sky_sample(v, bx - xoff, by)
-                                : backdrop;
+                    c = behind;
                     if (bo && !b_prio) c = rgba_over(bc, c);
                     if (ao && !a_prio) c = rgba_over(ac, c);
                     if (so && !s_prio) c = rgba_over(sc, c);
@@ -2851,6 +2899,6 @@ int vdp_render(Vdp *v, uint32_t *fb, int w, int h)
         drawn_total += n;
     }
     if (objtag)
-        objdraw_pass(v, fb, w, h, S, bw, bh, xoff);
+        objdraw_pass(v, fb, w, h, S, bw, bh, xoff, nthreads);
     return drawn_total;
 }

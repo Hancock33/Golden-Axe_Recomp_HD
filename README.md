@@ -70,6 +70,8 @@ The debug APK is written to `android/goldenaxe/app/build/outputs/apk/debug/app-d
 
 On Android: on-screen D-pad, attack, jump and magic buttons (labels currently in Portuguese: ATAQUE, PULO, MAGIA), **START** and an HD toggle. The magic icon changes with the selected character. On PC: arrows/WASD, Z/J to attack, X/K to jump, C/L for magic, Enter for Start; F6 toggles HD and F11 toggles fullscreen.
 
+On PC, if the computer cannot draw 60 HD frames per second, the game lowers the HD drawing scale by itself (6x, 4x, 3x, 2x) and raises it again when there is time to spare. The scale chosen in the menu is not changed. To keep it fixed, start the game with the environment variable `GA_RENDER_SCALE` set to 1 to 6, for example `GA_RENDER_SCALE=4 ./goldenaxe`.
+
 ### Xbox-style controllers (Windows and Linux)
 
 Xbox controllers, and any other pad that SDL2 recognizes as a game controller, work without setup and can be plugged in at any time. The first one is player 1 (together with the keyboard) and the second one is player 2, for the game's two-player modes.

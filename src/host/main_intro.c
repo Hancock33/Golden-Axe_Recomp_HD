@@ -169,6 +169,7 @@
 #include "../core/objhd.h"
 #include "ga_menu.h"
 #include "ga_pace.h"
+#include "ga_quality.h"
 #include "ga_update.h"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -248,6 +249,8 @@ typedef struct IntroHost {
     const char *state_prefix;   /* --state: dumps VRAM/CRAM/VSRAM/regs of the live frame */
     const char *state_dir;      /* --state-dir: entra no estado cru do harness de paridade */
     GaPace pace;         /* 60 frames per second */
+    GaQuality quality;   /* HD scale that the machine can keep up with */
+    int display_hz;      /* 0 = unknown */
     double sp_t0, sp_draw, sp_present;   /* speed_report: window of 5 s */
     int sp_frames, sp_shown;
     GaAudio audio;
@@ -695,6 +698,9 @@ static double render_timed(IntroHost *h, int fw, int fh)
             h->vdp.wide_extra = bw2 - 256;
             vdp_render(&h->vdp, tmp, tw, fh);
             h->vdp.wide_extra = ow;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(SDL_min(SDL_GetCPUCount(), 8)) if(S > 1)
+#endif
             for (int y = 0; y < fh; y++) {
                 const uint32_t *src = tmp + (size_t)y * (size_t)tw;
                 uint32_t *dst = h->fb + (size_t)y * (size_t)fw;
@@ -831,7 +837,7 @@ static int video_viewport(IntroHost *h, SDL_Rect *dst)
 /* Output render scale: follows the full window scale (the same
  * that `present` uses) and, in headless dump, the explicit `--scale` — without flag
  * the dump remains 1x, preserving old proofs. */
-static int host_render_scale(const IntroHost *h)
+static int host_render_scale_cfg(const IntroHost *h)
 {
     /* SD uses the original size; HD uses 4x on PC and 2x on Android.
      * The GPU upscales the final texture to the window size. The scale can
@@ -844,6 +850,14 @@ static int host_render_scale(const IntroHost *h)
 #else
     return hd ? (h->hd_render_scale == 6 ? 6 : 4) : 1;
 #endif
+}
+
+/* The configured scale, or a lower one while the machine cannot keep up (ga_quality.h).
+ * GA_RENDER_SCALE keeps it fixed. */
+static int host_render_scale(const IntroHost *h)
+{
+    int s = host_render_scale_cfg(h);
+    return h->dump || getenv("GA_RENDER_SCALE") ? s : ga_quality_scale(&h->quality, s);
 }
 
 static void video_make_texture(IntroHost *h)
@@ -4268,6 +4282,13 @@ static void intro_vblank(GaMachine *m, void *user)
         if (show)
             present(h);
         speed_report(h, show, dt_render * 1000.0, now_ms() - t0);
+        if (!getenv("GA_RENDER_SCALE") && !h->menu_on && !h->state_menu_on &&
+            ga_quality_frame(&h->quality, host_render_scale_cfg(h), h->display_hz, show,
+                             dt_render * 1000.0, now_ms())) {
+            printf("[video] HD scale %dx to keep 60 fps (configured: %dx)\n",
+                   host_render_scale(h), host_render_scale_cfg(h));
+            fflush(stdout);
+        }
     }
     poll_events(h);
     if (h->menu_on || h->state_menu_on)
@@ -5392,6 +5413,10 @@ int main(int argc, char **argv)
             h.ren = SDL_CreateRenderer(h.win, -1, SDL_RENDERER_SOFTWARE);
         {
             SDL_RendererInfo ri;
+            SDL_DisplayMode dm;
+            int di = SDL_GetWindowDisplayIndex(h.win);
+            if (di >= 0 && SDL_GetCurrentDisplayMode(di, &dm) == 0)
+                h.display_hz = dm.refresh_rate;
             if (h.ren && SDL_GetRendererInfo(h.ren, &ri) == 0)
                 printf("[video] renderer: %s%s\n", ri.name,
                        (ri.flags & SDL_RENDERER_SOFTWARE) ? " (software, slow)" : "");
