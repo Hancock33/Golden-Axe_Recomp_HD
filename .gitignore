@@ -12,6 +12,7 @@
 !*.ps1
 !/CMakeLists.txt
 !/linux/downloads.py
+!/.github/workflows/packages.yml
 !/.gitignore
 !/.gitattributes
 !/README.md

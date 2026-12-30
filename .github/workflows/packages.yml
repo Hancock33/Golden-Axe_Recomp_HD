@@ -1,0 +1,138 @@
+# Builds the Linux and Windows packages. No ROM and no HD textures are included.
+# Every run keeps them as workflow artifacts; a v* tag also puts them in a DRAFT release.
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SDL2_VERSION: 2.32.0
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04          # old glibc on purpose: the binary also runs on newer systems
+    timeout-minutes: 20
+    env:
+      PKG: Golden-Axe-Recomp-HD-Linux-x86_64
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev
+      - name: Build
+        run: |
+          cmake -S . -B build
+          cmake --build build --parallel
+      - name: Assemble package
+        run: |
+          mkdir -p "dist/$PKG/rom"
+          cp build/goldenaxe linux/downloads.py README.md SDL2-LICENSE.txt "dist/$PKG/"
+          strip "dist/$PKG/goldenaxe"
+          echo 'Place your ROM here as Golden_Axe.bin' > "dist/$PKG/rom/PUT_ROM_HERE.txt"
+          tar -C dist -czf "$PKG.tar.gz" "$PKG"
+      # A blank fake ROM is enough to reach the title menu, which saves a screenshot and exits.
+      - name: Smoke test
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+          GA_ANY_ROM: 1
+          GA_MENU_SHOT: menu.png
+        run: |
+          mkdir smoke && tar -C smoke -xzf "$PKG.tar.gz"
+          python3 -c "open('smoke/fake.bin','wb').write(bytes(256) + b'SEGA' + bytes(524288 - 260))"
+          cd "smoke/$PKG"
+          timeout 60 ./goldenaxe --no-cfg --rom ../fake.bin
+          test -s menu.png
+          python3 downloads.py --help > /dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG }}
+          path: ${{ env.PKG }}.tar.gz
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # the in-game update check looks for a release asset named *windows*.zip
+      PKG: Golden-Axe-Recomp-HD-Windows-x64
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            curl
+            tar
+            zip
+            unzip
+      - name: Download SDL2
+        run: |
+          curl -fsSL --retry 3 -o sdl2.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-devel-$SDL2_VERSION-mingw.tar.gz"
+          tar -xzf sdl2.tar.gz
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL2_DIR="$PWD/SDL2-$SDL2_VERSION/x86_64-w64-mingw32/lib/cmake/SDL2"
+          cmake --build build
+      - name: Assemble package
+        run: |
+          mkdir -p "dist/$PKG/rom"
+          cp build/goldenaxe.exe windows/downloads.ps1 README.md SDL2-LICENSE.txt "dist/$PKG/"
+          cp "SDL2-$SDL2_VERSION/x86_64-w64-mingw32/bin/SDL2.dll" "dist/$PKG/"
+          strip "dist/$PKG/goldenaxe.exe"
+          # compiler runtime (OpenMP, threads): every DLL that comes from the toolchain
+          ldd "dist/$PKG/goldenaxe.exe" | awk '$3 ~ /^\/mingw64\// {print $3}' | sort -u |
+            while read -r dll; do cp -v "$dll" "dist/$PKG/"; done
+          echo 'Place your ROM here as Golden_Axe.bin' > "dist/$PKG/rom/PUT_ROM_HERE.txt"
+          (cd dist && zip -qr "../$PKG.zip" "$PKG")
+      # PATH holds only Windows itself, so a DLL missing from the package makes this fail.
+      - name: Smoke test
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+          GA_ANY_ROM: 1
+          GA_MENU_SHOT: menu.png
+        run: |
+          mkdir smoke && unzip -q "$PKG.zip" -d smoke
+          { head -c 256 /dev/zero; printf SEGA; head -c 524028 /dev/zero; } > smoke/fake.bin
+          cd "smoke/$PKG"
+          PATH=/c/Windows/System32:/c/Windows /usr/bin/timeout 60 ./goldenaxe.exe --no-cfg --rom ../fake.bin
+          test -s menu.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG }}
+          path: ${{ env.PKG }}.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --generate-notes
