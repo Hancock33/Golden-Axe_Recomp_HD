@@ -168,6 +168,7 @@
 #include <SDL.h>
 #include "../core/objhd.h"
 #include "ga_menu.h"
+#include "ga_pace.h"
 #include "ga_update.h"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -246,7 +247,7 @@ typedef struct IntroHost {
     int  no_window;
     const char *state_prefix;   /* --state: dumps VRAM/CRAM/VSRAM/regs of the live frame */
     const char *state_dir;      /* --state-dir: entra no estado cru do harness de paridade */
-    Uint32 next_ms;
+    GaPace pace;         /* 60 frames per second */
     GaAudio audio;
     int  audio_test;
     int  audio_gain;             /* --audio-gain: ganho mestre (Q8)            */
@@ -4024,6 +4025,11 @@ static u8 script_specials(IntroHost *h, GaMachine *m) {
     return b;
 }
 
+static double now_ms(void)
+{
+    return (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency();
+}
+
 /* VBlank hook: called by the disassembled code at each wait. */
 static void intro_vblank(GaMachine *m, void *user)
 {
@@ -4221,7 +4227,8 @@ static void intro_vblank(GaMachine *m, void *user)
         return;
     }
 
-    present(h);
+    if (ga_pace_show(&h->pace, now_ms()))
+        present(h);
     poll_events(h);
     if (h->menu_on || h->state_menu_on)
         m->pad_buttons[0] = 0xFF;       /* menu open: does not send input to the game */
@@ -4232,14 +4239,8 @@ static void intro_vblank(GaMachine *m, void *user)
         return;
     }
 
-    /* ~60 Hz: one frame per VBlank, without accelerating or freezing */
-    Uint32 now = SDL_GetTicks();
-    if (h->next_ms > now)
-        SDL_Delay(h->next_ms - now);
-    h->next_ms += 16;
-    now = SDL_GetTicks();
-    if (h->next_ms < now)
-        h->next_ms = now + 16;
+    /* 60 Hz: one frame per VBlank, independent of the display (ga_pace.h) */
+    SDL_Delay((Uint32)ga_pace_end(&h->pace, now_ms()));
 }
 
 /* ---- --dump-all: complete dump package -----------------------------------

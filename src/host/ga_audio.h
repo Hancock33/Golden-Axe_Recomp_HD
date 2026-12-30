@@ -19,9 +19,8 @@
  * GA_AUDIO_GAIN_PADRAO = 1.5x) with clipping — without this, simplified FM
  * would come out too low and the user wouldn't hear the music.
  *
- * Opening with fallback: tries 44100/S16, 48000/S16, 44100/F32, and 48000/F32;
- * whichever opens becomes `have` and is printed to the console (with the SDL
- * driver).
+ * Opening: always S16 stereo at the requested rate; SDL converts to the format of the
+ * hardware. The ring is kept around GA_AUDIO_TARGET samples by a small rate correction.
  */
 #ifndef GA_AUDIO_H
 #define GA_AUDIO_H
@@ -31,6 +30,7 @@ extern "C" {
 #endif
 
 #define GA_AUDIO_RING 32768           /* samples (stereo frames)         */
+#define GA_AUDIO_TARGET 3072          /* reserve kept in the ring (70 ms)  */
 #define GA_AUDIO_GAIN_PADRAO 256      /* 1.0x in Q8 (the core already limits)    */
 
 typedef struct GaAudio {
@@ -47,11 +47,16 @@ typedef struct GaAudio {
     /* the format that SDL actually opened (SDL_OpenAudio) */
     unsigned have_freq, have_samples, have_channels, have_format;
     unsigned want_format;       /* formato pedido (S16/F32)               */
+    unsigned device;            /* SDL_AudioDeviceID                      */
     const char *driver;         /* SDL_GetCurrentAudioDriver()            */
 
     /* buffer circular (produtor: host; consumidor: callback do SDL) */
     short    ring[GA_AUDIO_RING];
     volatile unsigned rd, wr;
+    int      playing;           /* callback: 0 = waiting for the reserve  */
+    short    last_out;          /* callback: last sample played           */
+    double   fill_avg;          /* producer: average ring level           */
+    double   rs_pos, rs_prev;   /* producer: rate correction state        */
 
     /* statistics since the last report (producer = ga_audio_push,
      * consumer = ga_audio_mix/callback) */
@@ -65,7 +70,7 @@ typedef struct GaAudio {
     int    gain_q8;               /* ganho mestre (Q8; 256 = 1.0)          */
 } GaAudio;
 
-/* Opens the device (silent) with fallback. Returns 0 on error. */
+/* Opens the device. Returns 0 on error. */
 int  ga_audio_open(GaAudio *a, unsigned sample_rate);
 void ga_audio_close(GaAudio *a);
 /* Liga/desliga o tom de teste (440 Hz). */

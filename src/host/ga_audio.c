@@ -1,4 +1,4 @@
-/* ga_audio.c — dispositivo SDL2 + buffer circular (ver ga_audio.h). */
+/* ga_audio.c — dispositivo SDL2 + buffer circular (see ga_audio.h). */
 #include "ga_audio.h"
 
 #include <SDL.h>
@@ -12,54 +12,22 @@ static void audio_callback(void *user, Uint8 *stream, int len)
 
     a->cb_calls++;
     a->last_len = (unsigned)len;
-    if (a->have_format == AUDIO_F32SYS || a->have_format == AUDIO_F32LSB ||
-        a->have_format == AUDIO_F32MSB) {
-        /* The callback receives the device format as-is (when no conversion is applied): 1 frame = 2 floats = 8 bytes. */
-        unsigned frames = (unsigned)(len / (2 * (int)sizeof(float)));
-        unsigned i;
-        for (i = 0; i < frames; i++) {
-            short s = 0;
-            if (a->rd != a->wr) {
-                s = a->ring[a->rd];
-                a->rd = (a->rd + 1u) % GA_AUDIO_RING;
-            } else {
-                a->underruns++;
-            }
-            ((float *)stream)[2 * i] = (float)s / 32768.0f;
-            ((float *)stream)[2 * i + 1] = (float)s / 32768.0f;
-            if (s) {
-                int v = s < 0 ? -(int)s : (int)s;
-                if (v > a->peak_mix)
-                    a->peak_mix = v;
-                a->sum2_mix += (double)s * (double)s;
-            }
-            a->win_mix++;
-            a->consumed++;
-        }
-        a->frames += frames;
-        return;
-    }
-    /* S16: 1 frame = 2 shorts = 4 bytes */
+    /* always S16 stereo (see ga_audio_open): 1 frame = 2 shorts = 4 bytes */
     ga_audio_mix(a, (short *)stream, (unsigned)(len / (2 * (int)sizeof(short))));
 }
 
-/* Opens the device. The bug that made the game mute: SDL/WASAPI opened in
- * F32 and, with the callback requesting S16, the conversion layer requested ~2x the
- * frames from the device (len = 3528 B at 100 Hz = 882 frames per call) —
- * the ring emptied (46% of underruns) and produced choppy silence. Now, if the
- * device opens in F32, it is reopened requesting F32 (without conversion) and the
- * callback writes float; consumption matches the real rate again. */
+/* Opens the device in the format the game produces: S16, stereo, sample_rate. No change is
+ * allowed (last argument 0), so SDL converts to whatever the hardware uses. The old
+ * SDL_OpenAudio(&want, &have) let the device impose its own rate and channel count, which
+ * the callback ignored: wrong speed at 48 kHz and garbage on 5.1/7.1 devices. */
 int ga_audio_open(GaAudio *a, unsigned sample_rate)
 {
-    static const struct { unsigned rate; Uint16 fmt; } tries[] = {
-        { 44100, AUDIO_S16SYS }, { 48000, AUDIO_S16SYS },
-        { 44100, AUDIO_F32SYS }, { 48000, AUDIO_F32SYS },
-    };
-    unsigned i;
+    SDL_AudioSpec want, have;
 
     memset(a, 0, sizeof *a);
     a->sample_rate = sample_rate ? sample_rate : 44100;
     a->gain_q8 = GA_AUDIO_GAIN_PADRAO;
+    a->fill_avg = GA_AUDIO_TARGET;
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
         fprintf(stderr, "[audio] SDL_InitSubSystem(AUDIO) falhou: %s\n",
@@ -67,78 +35,39 @@ int ga_audio_open(GaAudio *a, unsigned sample_rate)
         return 0;
     }
 
-    for (i = 0; i < sizeof tries / sizeof tries[0]; i++) {
-        SDL_AudioSpec want, have;
-        unsigned rate = sample_rate ? sample_rate : tries[i].rate;
-        Uint16 fmt = tries[i].fmt;
-
-        memset(&want, 0, sizeof want);
-        want.freq = (int)rate;
-        want.format = fmt;
-        want.channels = 2;
-        want.samples = 1024;
-        want.callback = audio_callback;
-        want.userdata = a;
-
-        memset(&have, 0, sizeof have);
-        if (SDL_OpenAudio(&want, &have) != 0) {
-            fprintf(stderr, "[audio] tentativa %u Hz/formato %04X falhou: %s\n",
-                    rate, fmt, SDL_GetError());
-            continue;
-        }
-        /* If the device opened in F32 and we request S16, it reopens in F32: without the
-         * conversion the callback receives the correct len (twice that would be consumed). */
-        if (fmt == AUDIO_S16SYS &&
-            (have.format == AUDIO_F32SYS || have.format == AUDIO_F32LSB ||
-             have.format == AUDIO_F32MSB)) {
-            SDL_CloseAudio();
-            fmt = AUDIO_F32SYS;
-            memset(&want, 0, sizeof want);
-            want.freq = (int)rate;
-            want.format = fmt;
-            want.channels = 2;
-            want.samples = 1024;
-            want.callback = audio_callback;
-            want.userdata = a;
-            if (SDL_OpenAudio(&want, &have) != 0) {
-                fprintf(stderr, "[audio] reabertura em F32 falhou: %s\n",
-                        SDL_GetError());
-                continue;
-            }
-            printf("[audio] dispositivo nativo em F32: reaberto pedindo F32 "
-                   "(evita a conversao que consumia 2x)\n");
-        }
-        a->have_freq = (unsigned)have.freq;
-        a->have_samples = (unsigned)have.samples;
-        a->have_channels = (unsigned)have.channels;
-        a->have_format = (unsigned)have.format;
-        a->want_format = (unsigned)want.format;
-        a->driver = SDL_GetCurrentAudioDriver();
-        a->opened = 1;
-        SDL_PauseAudio(0);
-        printf("[audio] dispositivo aberto: driver %s, %u Hz, %u canal(is), "
-               "formato obtido %04X (pedido %04X), buffer %u amostras "
-               "(pedido %u Hz/%s/2/%u)\n",
-               a->driver ? a->driver : "?", a->have_freq, a->have_channels,
-               a->have_format, a->want_format, a->have_samples,
-               a->sample_rate,
-               (fmt == AUDIO_F32SYS || fmt == AUDIO_F32LSB) ? "F32" : "S16",
-               (unsigned)want.samples);
-        if (i > 0)
-            printf("[audio] fallback: a 1a tentativa (44100/S16) nao abriu; "
-                   "usei %u Hz/formato %04X\n", rate, fmt);
-        return 1;
+    memset(&want, 0, sizeof want);
+    want.freq = (int)a->sample_rate;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    want.samples = 1024;
+    want.callback = audio_callback;
+    want.userdata = a;
+    memset(&have, 0, sizeof have);
+    a->device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (!a->device) {
+        fprintf(stderr, "[audio] SDL_OpenAudioDevice falhou: %s\n", SDL_GetError());
+        return 0;
     }
-    fprintf(stderr, "[audio] nenhuma configuracao abriu o dispositivo "
-                    "(tentei 44100/48000 x S16/F32)\n");
-    return 0;
+    a->have_freq = (unsigned)have.freq;
+    a->have_samples = (unsigned)have.samples;
+    a->have_channels = (unsigned)have.channels;
+    a->have_format = (unsigned)have.format;
+    a->want_format = (unsigned)want.format;
+    a->driver = SDL_GetCurrentAudioDriver();
+    a->opened = 1;
+    SDL_PauseAudioDevice(a->device, 0);
+    printf("[audio] dispositivo aberto: driver %s, %u Hz, %u canal(is), "
+           "formato %04X, buffer %u amostras\n",
+           a->driver ? a->driver : "?", a->have_freq, a->have_channels,
+           a->have_format, a->have_samples);
+    return 1;
 }
 
 void ga_audio_close(GaAudio *a)
 {
     if (!a->opened)
         return;
-    SDL_CloseAudio();
+    SDL_CloseAudioDevice(a->device);
     a->opened = 0;
 }
 
@@ -165,27 +94,47 @@ void ga_audio_psg(GaAudio *a, unsigned char data)
     a->last_psg = data;
 }
 
+static int ring_put(GaAudio *a, double sample)
+{
+    unsigned next = (a->wr + 1u) % GA_AUDIO_RING;
+    int v = (int)sample * a->gain_q8 / 256;  /* ganho mestre (Q8) */
+    short s;
+    if (next == a->rd)
+        return 0;                            /* cheio: descarta o resto */
+    if (v > 32767) v = 32767;
+    if (v < -32768) v = -32768;
+    s = (short)v;
+    a->ring[a->wr] = s;
+    a->wr = next;
+    v = s < 0 ? -s : s;
+    if (v > a->peak_push)
+        a->peak_push = v;
+    a->sum2_push += (double)s * (double)s;
+    a->win_push++;
+    a->produced++;
+    return 1;
+}
+
+/* Rate control: the game clock and the sound card clock are never exactly equal, so the
+ * ring would slowly empty or fill up. The samples are stretched or squeezed (at most 1.5%,
+ * linear interpolation) to keep it around GA_AUDIO_TARGET. At exactly 1.0 they pass
+ * unchanged. The level is averaged so the pitch does not wobble with each callback. */
 void ga_audio_push(GaAudio *a, const short *mono, unsigned n)
 {
     unsigned i;
-    int g = a->gain_q8;
+    double fill = (double)((a->wr - a->rd) % GA_AUDIO_RING), step;
+
+    a->fill_avg += (fill - a->fill_avg) / 32.0;
+    step = (a->fill_avg - GA_AUDIO_TARGET) / GA_AUDIO_TARGET * 0.03;
+    if (step > 0.015) step = 0.015;
+    if (step < -0.015) step = -0.015;
+    step += 1.0;
     for (i = 0; i < n; i++) {
-        unsigned next = (a->wr + 1u) % GA_AUDIO_RING;
-        int v = (int)mono[i] * g / 256;      /* ganho mestre (Q8) */
-        short s;
-        if (next == a->rd)
-            return;                          /* cheio: descarta o resto */
-        if (v > 32767) v = 32767;
-        if (v < -32768) v = -32768;
-        s = (short)v;
-        a->ring[a->wr] = s;
-        a->wr = next;
-        v = s < 0 ? -s : s;
-        if (v > a->peak_push)
-            a->peak_push = v;
-        a->sum2_push += (double)s * (double)s;
-        a->win_push++;
-        a->produced++;
+        for (; a->rs_pos < 1.0; a->rs_pos += step)
+            if (!ring_put(a, a->rs_prev + (mono[i] - a->rs_prev) * a->rs_pos))
+                return;
+        a->rs_pos -= 1.0;
+        a->rs_prev = mono[i];
     }
 }
 
@@ -203,14 +152,21 @@ void ga_audio_mix(GaAudio *a, short *dst, unsigned frames)
             a->phase += step;
         }
     } else {
+        /* (Re)start only with a reserve in the ring: one longer pause is less audible than
+         * a click in every callback. */
+        if (!a->playing && (a->wr - a->rd) % GA_AUDIO_RING >= GA_AUDIO_TARGET)
+            a->playing = 1;
         for (i = 0; i < frames; i++) {
-            short s = 0;
-            if (a->rd != a->wr) {
+            short s;
+            if (a->playing && a->rd != a->wr) {
                 s = a->ring[a->rd];
                 a->rd = (a->rd + 1u) % GA_AUDIO_RING;
             } else {
-                a->underruns++;              /* empty ring: silence output */
+                a->playing = 0;
+                a->underruns++;
+                s = (short)(a->last_out * 63 / 64);   /* fades out: no click */
             }
+            a->last_out = s;
             dst[2 * i] = s;
             dst[2 * i + 1] = s;
             if (s) {
