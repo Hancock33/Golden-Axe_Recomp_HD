@@ -170,6 +170,7 @@
 #include "ga_menu.h"
 #include "ga_pace.h"
 #include "ga_quality.h"
+#include "ga_text.h"
 #include "ga_update.h"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -383,7 +384,7 @@ typedef struct IntroHost {
     int  hd_tex_on;            /* 1 = pacote de texturas ativo               */
     int  hd_bg_on;             /* 1 = active PNG background                  */
     int  hd_notice_frames;     /* frames remaining of the on-screen notice   */
-    char hd_notice[32];        /* texto do aviso ("HD: OFF")                 */
+    char hd_notice[80];        /* texto do aviso ("HD: OFF")                 */
     SDL_Keycode hd_key;        /* --hd-toggle-key (default F6)               */
     char hd_key_name[16];      /* nome da tecla (mostrado no menu F1)        */
     int  hd_toggle_at[32];     /* --hd-toggle-at: quadros da prova headless  */
@@ -953,6 +954,16 @@ static void present(IntroHost *h)
     SDL_RenderPresent(h->ren);
 }
 
+/* Text over the game, in the language of the title menu (or of the system, if that menu
+ * was never shown). */
+static const GaText *txt(const IntroHost *h)
+{
+    static int sys = -1;
+    if (h->menu_idioma >= 0 && h->menu_idioma < 4) return &GA_TEXTS[h->menu_idioma];
+    if (sys < 0) sys = ga_menu_lang_auto();
+    return &GA_TEXTS[sys];
+}
+
 /* ---- save states (F9) ----------------------------------------------------- */
 static void state_filename(char *dst, size_t n, int slot)
 {
@@ -1027,7 +1038,8 @@ static int state_load(IntroHost *h, int slot)
 
 static void state_menu_draw(IntroHost *h)
 {
-    const int bx = 20, by = 24, bw = 280, bh = 176;
+    const int bw = 280, bh = 176, bx = (h->base_w - bw) / 2, by = 24;
+    const GaText *t = txt(h);
     const int S = h->render_scale > 0 ? h->render_scale : 1, W = h->base_w * S, H = SCR_H * S;
     int x, y, sx, sy; char line[80];
     for (y=0;y<SCR_H;y++) for(x=0;x<h->base_w;x++) {
@@ -1036,12 +1048,12 @@ static void state_menu_draw(IntroHost *h)
     }
     for(y=by;y<by+bh;y++) for(x=bx;x<bx+bw;x++) for(sy=0;sy<S;sy++) for(sx=0;sx<S;sx++)
         h->fb[(size_t)(y*S+sy)*W+x*S+sx]=(y==by||y==by+bh-1||x==bx||x==bx+bw-1)?0xFFFFFFFFu:0xFF101018u;
-    ga_font_draw_center_scaled(h->fb,W,H,(by+8)*S,"SAVE STATE",0xFFFFFF00u,S);
-    for (y=0;y<SAVE_SLOTS;y++) { state_filename(line,sizeof line,y); snprintf(line,sizeof line,"%c SLOT %d  %s", y==h->state_slot?'>':' ',y+1,state_read_preview(h,y)?"OCUPADO":"VAZIO"); ga_font_draw_scaled(h->fb,W,H,(bx+12)*S,(by+30+y*13)*S,line,y==h->state_slot?0xFFFFFF00u:0xFFFFFFFFu,S); }
+    ga_font_draw_center_scaled(h->fb,W,H,(by+8)*S,t->save_title,0xFFFFFF00u,S);
+    for (y=0;y<SAVE_SLOTS;y++) { state_filename(line,sizeof line,y); snprintf(line,sizeof line,"%c SLOT %d  %s", y==h->state_slot?'>':' ',y+1,state_read_preview(h,y)?t->used:t->empty); ga_font_draw_scaled(h->fb,W,H,(bx+12)*S,(by+30+y*13)*S,line,y==h->state_slot?0xFFFFFF00u:0xFFFFFFFFu,S); }
     if ((h->state_preview_ok = state_read_preview(h,h->state_slot)))
         for(y=0;y<SAVE_THUMB_H;y++) for(x=0;x<SAVE_THUMB_W;x++) { int dx=bx+154+x,dy=by+30+y; if(dx<bx+bw-4&&dy<by+112) for(sy=0;sy<S;sy++)for(sx=0;sx<S;sx++) h->fb[(size_t)(dy*S+sy)*W+dx*S+sx]=h->state_preview[y*SAVE_THUMB_W+x]; }
-    ga_font_draw_center_scaled(h->fb,W,H,(by+128)*S,"ENTER/A LOAD   S/X SAVE",0xFF80C0FFu,S);
-    ga_font_draw_center_scaled(h->fb,W,H,(by+143)*S,"UP DOWN SLOT   F9/ESC/B FECHA",0xFFA0FFA0u,S);
+    ga_font_draw_center_scaled(h->fb,W,H,(by+128)*S,t->save_help1,0xFF80C0FFu,S);
+    ga_font_draw_center_scaled(h->fb,W,H,(by+143)*S,t->save_help2,0xFFA0FFA0u,S);
 }
 
 static int state_menu_key(IntroHost *h, SDL_Keycode k)
@@ -1067,7 +1079,9 @@ static int state_menu_key(IntroHost *h, SDL_Keycode k)
 #define SMOKE_INTENSITY_STEP 10 /* step of the arrows in the intensity item      */
 static void menu_draw(IntroHost *h)
 {
-    const int bx = 24, by = 40, bw = 272, bh = 160;
+    const int bw = 272, bh = 160, bx = (h->base_w - bw) / 2, by = 40;
+    const GaText *t = txt(h);
+    char mode[48];
     const int S = h->render_scale > 0 ? h->render_scale : 1;
     const int W = h->base_w * S, H = SCR_H * S;
     char line[64];
@@ -1100,53 +1114,45 @@ static void menu_draw(IntroHost *h)
     ga_font_draw_center_scaled(h->fb, W, H, (by + 8) * S, "VIDEO",
                                0xFFFFFF00u, S);
     ga_font_draw_center_scaled(h->fb, W, H, (by + 18) * S,
-                               "RESOLUCAO E ESCALA", 0xFFC0C0C0u, S);
+                               t->title, 0xFFC0C0C0u, S);
 
     for (i = 0; i < MENU_ITEMS; i++) {
-        const char *name = "";
+        const char *name = t->item[i];
         int sel = (i == h->menu_sel);
         y = by + 32 + i * 12;      /* 8 items: press step to fit */
         switch (i) {
         case 0:
-            name = "ESCALA DA JANELA";
-            snprintf(line, sizeof line, "%dx  (%dx%d)", h->scale, h->base_w * h->scale,
+            snprintf(line, sizeof line, "%dx (%dx%d)", h->scale, h->base_w * h->scale,
                      SCR_H * h->scale);
             break;
         case 1:
-            name = "TELA CHEIA";
-            snprintf(line, sizeof line, "%s", h->fullscreen ? "SIM" : "NAO");
+            snprintf(line, sizeof line, "%s", h->fullscreen ? t->yes : t->no);
             break;
         case 2:
-            name = "ASPECTO";
             if (h->wide == 0)
-                snprintf(line, sizeof line, "4:3  (320 NATIVO)");
+                snprintf(line, sizeof line, "4:3 (320 PX)");
             else if (ga_aspect_name(SCR_W + h->wide) != NULL)
-                snprintf(line, sizeof line, "%s  (%d PX)",
+                snprintf(line, sizeof line, "%s (%d PX)",
                          ga_aspect_name(SCR_W + h->wide), SCR_W + h->wide);
             else
-                snprintf(line, sizeof line, "PERS. (%d PX)", SCR_W + h->wide);
+                snprintf(line, sizeof line, "%s (%d)", t->custom, SCR_W + h->wide);
             break;
         case 3:
-            name = "ESCALA INTEIRA";
-            snprintf(line, sizeof line, "%s", h->integer_scale ? "SIM" : "NAO");
+            snprintf(line, sizeof line, "%s", h->integer_scale ? t->yes : t->no);
             break;
         case 4:
-            name = "FUMACA (F5)";
-            snprintf(line, sizeof line, "%s %d%%",
-                     ga_smoke_mode_name(h->smoke_mode), h->smoke_intensity);
+            snprintf(line, sizeof line, "%s",
+                     ga_text_smoke(t, h->smoke_mode, mode, sizeof mode));
             break;
         case 5:
-            name = "FUMACA INTENSIDADE";
-            snprintf(line, sizeof line, " %d%%", h->smoke_intensity);
+            snprintf(line, sizeof line, "%d%%", h->smoke_intensity);
             break;
         case 6:
-            name = "NEBLINA CAMADA";
             snprintf(line, sizeof line, "%s",
-                     h->smoke_fog == 1 ? "ATRAS" :
-                     (h->smoke_fog == 2 ? "FRENTE" : "OFF"));
+                     h->smoke_fog == 1 ? t->behind :
+                     (h->smoke_fog == 2 ? t->front : t->off));
             break;
         default:
-            name = "APLICAR E FECHAR";
             break;
         }
         ga_font_draw_scaled(h->fb, W, H, (bx + 10) * S, y * S,
@@ -1162,12 +1168,12 @@ static void menu_draw(IntroHost *h)
              h->hd_bg_on ? "ON" : "OFF", h->hd_tex_on ? "ON" : "OFF");
     ga_font_draw_center_scaled(h->fb, W, H, (by + 128) * S, line,
                                0xFFA0FFA0u, S);
-    snprintf(line, sizeof line, "F5 FUMACA: %s %d%%",
-             ga_smoke_mode_name(h->smoke_mode), h->smoke_intensity);
+    snprintf(line, sizeof line, "F5 %s: %s %d%%", t->smoke,
+             ga_text_smoke(t, h->smoke_mode, mode, sizeof mode), h->smoke_intensity);
     ga_font_draw_center_scaled(h->fb, W, H, (by + 139) * S, line,
                                0xFFA0C0FFu, S);
     ga_font_draw_center_scaled(h->fb, W, H, (by + bh - 11) * S,
-                               "SETAS MUDA  ENTER APLICA  F1/ESC FECHA",
+                               t->opt_help,
                                0xFF80C0FFu, S);
 }
 
@@ -2265,11 +2271,11 @@ static void hd_toggle(IntroHost *h, int kind)
 
     if (kind == 3) {
         h->hd_bg_on = !h->hd_bg_on;
-        snprintf(h->hd_notice, sizeof h->hd_notice, "FUNDO HD: %s",
+        snprintf(h->hd_notice, sizeof h->hd_notice, "%s: %s", txt(h)->hd_bg,
                  h->hd_bg_on ? "ON" : "OFF");
     } else if (kind == 4) {
         h->hd_tex_on = !h->hd_tex_on;
-        snprintf(h->hd_notice, sizeof h->hd_notice, "TEXTURAS HD: %s",
+        snprintf(h->hd_notice, sizeof h->hd_notice, "%s: %s", txt(h)->hd_tex,
                  h->hd_tex_on ? "ON" : "OFF");
     } else {
         /* F2: if both are already connected, disconnect both; otherwise connect both */
@@ -2344,10 +2350,11 @@ static void smoke_apply(IntroHost *h)
 
 static void smoke_set_mode(IntroHost *h, int mode)
 {
+    char mname[48];
     h->smoke_mode = mode & GA_SMOKE_ALL;
     smoke_apply(h);
-    snprintf(h->hd_notice, sizeof h->hd_notice, "FUMACA: %s",
-             ga_smoke_mode_name(h->smoke_mode));
+    snprintf(h->hd_notice, sizeof h->hd_notice, "%s: %s", txt(h)->smoke,
+             ga_text_smoke(txt(h), h->smoke_mode, mname, sizeof mname));
     printf("[smoke] modo %d (%s): poeira %s, neblina %s (%s), magia %s, "
            "intensidade %d%%\n", h->smoke_mode,
            ga_smoke_mode_name(h->smoke_mode),
@@ -2370,7 +2377,7 @@ static void smoke_set_intensity(IntroHost *h, int pct)
     h->smoke_intensity = pct;
     if (h->smoke)
         ga_smoke_set_intensity(h->smoke, pct);
-    snprintf(h->hd_notice, sizeof h->hd_notice, "FUMACA: %d%%", pct);
+    snprintf(h->hd_notice, sizeof h->hd_notice, "%s: %d%%", txt(h)->smoke, pct);
     h->hd_notice_frames = 120;
     printf("[smoke] intensidade %d%%\n", pct);
 }
@@ -2382,8 +2389,8 @@ static void smoke_set_fog(IntroHost *h, int layer)
     h->smoke_fog = layer;
     if (h->smoke)
         ga_smoke_set_fog_layer(h->smoke, layer);
-    snprintf(h->hd_notice, sizeof h->hd_notice, "NEBLINA: %s",
-             layer == 1 ? "ATRAS" : (layer == 2 ? "FRENTE" : "OFF"));
+    snprintf(h->hd_notice, sizeof h->hd_notice, "%s: %s", txt(h)->fog,
+             layer == 1 ? txt(h)->behind : (layer == 2 ? txt(h)->front : txt(h)->off));
     h->hd_notice_frames = 120;
     printf("[smoke] neblina %s (camada %d)\n",
            layer == 1 ? "atras" : (layer == 2 ? "frente" : "off"), layer);
